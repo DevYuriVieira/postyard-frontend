@@ -224,7 +224,7 @@ const BATCH_DISPATCH_COUNT = 30;
 
       .field-error {
         font-size: 0.74rem;
-        color: var(--py-status-dlq);
+        color: #fca5a5;
       }
 
       .form-footer {

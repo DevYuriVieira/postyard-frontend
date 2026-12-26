@@ -111,7 +111,7 @@ import { Message, MessageDetail } from '@domain/models/message.model';
       }
 
       .attempt-outcome[data-outcome='FAILED'] {
-        color: var(--py-status-dlq);
+        color: #fca5a5;
         font-weight: 700;
       }
 

@@ -295,9 +295,9 @@ const STATUS_TABS: readonly StatusTab[] = [
       }
 
       .status-pill[data-status='DEAD_LETTER'] {
-        color: var(--py-status-dlq);
-        background-color: rgba(239, 68, 68, 0.14);
-        border-color: rgba(239, 68, 68, 0.4);
+        color: #fca5a5;
+        background-color: rgba(239, 68, 68, 0.16);
+        border-color: rgba(239, 68, 68, 0.45);
       }
 
       .recipient-line {

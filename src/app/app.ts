@@ -37,7 +37,7 @@ import { RouterOutlet } from '@angular/router';
         --py-text-secondary: #cbd5e1;
         --py-text-muted: #94a3b8;
         --py-accent: #38bdf8;
-        --py-accent-strong: #0284c7;
+        --py-accent-strong: #0369a1;
         --py-status-queued: #38bdf8;
         --py-status-processing: #a78bfa;
         --py-status-retry: #f59e0b;
