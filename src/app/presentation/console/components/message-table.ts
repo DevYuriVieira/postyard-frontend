@@ -52,14 +52,15 @@ const STATUS_TABS: readonly StatusTab[] = [
 
       <div class="table-scroll">
         <table>
+          <caption class="sr-only">Email dispatch delivery ledger</caption>
           <thead>
             <tr>
-              <th>Status</th>
-              <th>Recipient &amp; Subject</th>
-              <th>Trace ID</th>
-              <th>Worker / Attempts</th>
-              <th>Updated</th>
-              <th class="col-actions">Actions</th>
+              <th scope="col">Status</th>
+              <th scope="col">Recipient &amp; Subject</th>
+              <th scope="col">Trace ID</th>
+              <th scope="col">Worker / Attempts</th>
+              <th scope="col">Updated</th>
+              <th scope="col" class="col-actions">Actions</th>
             </tr>
           </thead>
           <tbody>

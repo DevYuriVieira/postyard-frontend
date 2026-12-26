@@ -1,5 +1,14 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
-import { Subject, Subscription, debounceTime, finalize, interval } from 'rxjs';
+import {
+  EMPTY,
+  Subject,
+  Subscription,
+  catchError,
+  debounceTime,
+  finalize,
+  interval,
+  switchMap,
+} from 'rxjs';
 import {
   BatchPayload,
   DispatchMessagePayload,
@@ -26,6 +35,11 @@ export interface ConsoleFeedback {
   readonly problem?: ProblemDetailError;
 }
 
+interface MessageLoadRequest {
+  readonly page: number;
+  readonly showLoading: boolean;
+}
+
 const DEFAULT_PAGE_SIZE = 20;
 const DEFAULT_POLL_INTERVAL_MS = 5000;
 const SSE_REFRESH_DEBOUNCE_MS = 150;
@@ -50,6 +64,7 @@ export class DispatchStore {
 
   private readonly connectionStateSignal = signal<SseConnectionState>('DISCONNECTED');
   private readonly lastHeartbeatState = signal<string | null>(null);
+  private readonly clusterDegradedState = signal(false);
 
   private readonly isLoadingState = signal(false);
   private readonly isSubmittingState = signal(false);
@@ -57,6 +72,8 @@ export class DispatchStore {
   private readonly feedbackState = signal<ConsoleFeedback | null>(null);
 
   private readonly sseRefreshTrigger$ = new Subject<{ readonly reloadMessages: boolean }>();
+  private readonly messageLoad$ = new Subject<MessageLoadRequest>();
+  private readonly detailLoad$ = new Subject<string>();
   private subscriptions = new Subscription();
 
   readonly messages = this.messagesState.asReadonly();
@@ -73,6 +90,7 @@ export class DispatchStore {
 
   readonly connectionState = this.connectionStateSignal.asReadonly();
   readonly lastHeartbeatAt = this.lastHeartbeatState.asReadonly();
+  readonly isClusterDegraded = this.clusterDegradedState.asReadonly();
 
   readonly isLoading = this.isLoadingState.asReadonly();
   readonly isSubmitting = this.isSubmittingState.asReadonly();
@@ -95,12 +113,14 @@ export class DispatchStore {
   readonly isConnected = computed(() => this.connectionStateSignal() === 'CONNECTED');
 
   constructor() {
+    this.wireLoadPipelines();
     this.destroyRef.onDestroy(() => this.disconnect());
   }
 
   initialize(pollIntervalMs = DEFAULT_POLL_INTERVAL_MS): void {
     this.disconnect();
     this.subscriptions = new Subscription();
+    this.wireLoadPipelines();
     this.connectionStateSignal.set('CONNECTING');
 
     this.refreshAll();
@@ -108,9 +128,9 @@ export class DispatchStore {
     // Coalesce bursty SSE events (e.g., 30-email batches) into single cluster/list refreshes.
     this.subscriptions.add(
       this.sseRefreshTrigger$.pipe(debounceTime(SSE_REFRESH_DEBOUNCE_MS)).subscribe((trigger) => {
-        this.refreshClusterState();
+        this.refreshClusterState(true);
         if (trigger.reloadMessages) {
-          this.loadMessages(this.pageState(), false);
+          this.messageLoad$.next({ page: this.pageState(), showLoading: false });
         }
       }),
     );
@@ -124,7 +144,7 @@ export class DispatchStore {
 
     if (pollIntervalMs > 0) {
       this.subscriptions.add(
-        interval(pollIntervalMs).subscribe(() => this.refreshClusterState()),
+        interval(pollIntervalMs).subscribe(() => this.refreshClusterState(true)),
       );
     }
   }
@@ -138,39 +158,40 @@ export class DispatchStore {
   setStatusFilter(status: MessageStatus | null): void {
     this.statusFilterState.set(status);
     this.pageState.set(0);
-    this.loadMessages(0, true);
+    this.messageLoad$.next({ page: 0, showLoading: true });
   }
 
   loadPage(page: number): void {
     const safePage = Math.max(0, page);
     this.pageState.set(safePage);
-    this.loadMessages(safePage, true);
+    this.messageLoad$.next({ page: safePage, showLoading: true });
   }
 
   refreshAll(): void {
-    this.loadMessages(this.pageState(), true);
-    this.refreshClusterState();
+    this.messageLoad$.next({ page: this.pageState(), showLoading: true });
+    this.refreshClusterState(false);
   }
 
-  refreshClusterState(): void {
-    this.gateway.getClusterState().subscribe({
+  refreshClusterState(silentOnError = false): void {
+    const sub = this.gateway.getClusterState().subscribe({
       next: (state) => {
         this.workersState.set(state.workers);
         this.metricsState.set(state.metrics);
+        this.clusterDegradedState.set(false);
+        this.clearTransientNetworkError();
       },
-      error: (error: unknown) => this.recordError(error, 'Failed to fetch worker cluster state.'),
+      error: (error: unknown) => {
+        this.clusterDegradedState.set(true);
+        if (!silentOnError) {
+          this.recordError(error, 'Failed to fetch worker cluster state.');
+        }
+      },
     });
+    this.subscriptions.add(sub);
   }
 
   loadMessageDetail(id: string): void {
-    this.detailLoadingState.set(true);
-    this.gateway
-      .getMessageDetail(id)
-      .pipe(finalize(() => this.detailLoadingState.set(false)))
-      .subscribe({
-        next: (detail) => this.selectedDetailState.set(detail),
-        error: (error: unknown) => this.recordError(error, 'Failed to load delivery attempt log.'),
-      });
+    this.detailLoad$.next(id);
   }
 
   clearSelectedDetail(): void {
@@ -181,13 +202,13 @@ export class DispatchStore {
     this.isSubmittingState.set(true);
     this.feedbackState.set(null);
 
-    this.gateway
+    const sub = this.gateway
       .dispatchMessage(payload)
       .pipe(finalize(() => this.isSubmittingState.set(false)))
       .subscribe({
         next: (result) => {
-          this.upsertMessage(result.message);
-          this.refreshClusterState();
+          this.upsertMessage(result.message, !result.deduplicated);
+          this.refreshClusterState(true);
           this.feedbackState.set({
             kind: result.deduplicated ? 'info' : 'success',
             message: result.deduplicated
@@ -198,20 +219,21 @@ export class DispatchStore {
         },
         error: (error: unknown) => this.recordError(error, 'Failed to dispatch email.'),
       });
+    this.subscriptions.add(sub);
   }
 
   dispatchBatch(payload: BatchPayload): void {
     this.isSubmittingState.set(true);
     this.feedbackState.set(null);
 
-    this.gateway
+    const sub = this.gateway
       .dispatchBatch(payload)
       .pipe(finalize(() => this.isSubmittingState.set(false)))
       .subscribe({
         next: (result) => {
           this.pageState.set(0);
-          this.loadMessages(0, false);
-          this.refreshClusterState();
+          this.messageLoad$.next({ page: 0, showLoading: false });
+          this.refreshClusterState(true);
           this.feedbackState.set({
             kind: 'success',
             message: `Queued ${result.count} emails for batch delivery.`,
@@ -220,64 +242,91 @@ export class DispatchStore {
         },
         error: (error: unknown) => this.recordError(error, 'Failed to dispatch batch.'),
       });
+    this.subscriptions.add(sub);
   }
 
   replayDeadLetter(id: string): void {
     this.replayingIdState.set(id);
     this.feedbackState.set(null);
 
-    this.gateway
+    const sub = this.gateway
       .replayMessage(id)
       .pipe(finalize(() => this.replayingIdState.set(null)))
       .subscribe({
         next: (replayed) => {
-          this.upsertMessage(replayed);
+          this.upsertMessage(replayed, false);
           if (this.selectedDetailState()?.message.id === id) {
             this.loadMessageDetail(id);
           }
-          this.refreshClusterState();
+          this.refreshClusterState(true);
           this.feedbackState.set({
             kind: 'success',
-            message: `Dead-letter message re-queued for delivery.`,
+            message: 'Dead-letter message re-queued for delivery.',
             correlationId: replayed.correlationId,
           });
         },
         error: (error: unknown) => this.recordError(error, 'Failed to replay dead-letter message.'),
       });
+    this.subscriptions.add(sub);
   }
 
   dismissFeedback(): void {
     this.feedbackState.set(null);
   }
 
-  private loadMessages(page: number, showLoading: boolean): void {
-    if (showLoading) {
-      this.isLoadingState.set(true);
-    }
-
-    this.gateway
-      .listMessages({
-        status: this.statusFilterState(),
-        page,
-        size: this.pageSizeState(),
-      })
-      .pipe(
-        finalize(() => {
-          if (showLoading) {
-            this.isLoadingState.set(false);
-          }
-        }),
-      )
-      .subscribe({
-        next: (response) => {
+  private wireLoadPipelines(): void {
+    // Cancel superseded list/detail requests so rapid tab switches cannot apply stale responses.
+    this.subscriptions.add(
+      this.messageLoad$
+        .pipe(
+          switchMap(({ page, showLoading }) => {
+            if (showLoading) {
+              this.isLoadingState.set(true);
+            }
+            return this.gateway
+              .listMessages({
+                status: this.statusFilterState(),
+                page,
+                size: this.pageSizeState(),
+              })
+              .pipe(
+                finalize(() => {
+                  if (showLoading) {
+                    this.isLoadingState.set(false);
+                  }
+                }),
+                catchError((error: unknown) => {
+                  this.recordError(error, 'Failed to load messages.');
+                  return EMPTY;
+                }),
+              );
+          }),
+        )
+        .subscribe((response) => {
           this.messagesState.set(response.items);
           this.pageState.set(response.page);
           this.pageSizeState.set(response.size);
           this.totalElementsState.set(response.totalElements);
           this.totalPagesState.set(response.totalPages);
-        },
-        error: (error: unknown) => this.recordError(error, 'Failed to load messages.'),
-      });
+        }),
+    );
+
+    this.subscriptions.add(
+      this.detailLoad$
+        .pipe(
+          switchMap((id) => {
+            this.detailLoadingState.set(true);
+            return this.gateway.getMessageDetail(id).pipe(
+              finalize(() => this.detailLoadingState.set(false)),
+              catchError((error: unknown) => {
+                this.recordError(error, 'Failed to load delivery attempt log.');
+                return EMPTY;
+              }),
+            );
+          }),
+        )
+        .subscribe((detail) => this.selectedDetailState.set(detail)),
+    );
   }
 
   private handleStreamPacket(packet: SseStreamPacket): void {
@@ -286,6 +335,7 @@ export class DispatchStore {
       case 'HEARTBEAT':
         this.connectionStateSignal.set('CONNECTED');
         this.lastHeartbeatState.set(packet.timestamp);
+        this.clearTransientNetworkError();
         return;
       case 'STATE_CHANGE':
         this.connectionStateSignal.set(packet.state);
@@ -315,7 +365,11 @@ export class DispatchStore {
         ...selected,
         message: this.mergeEventIntoMessage(selected.message, event),
       });
-      if (event.status === 'SENT' || event.status === 'RETRY_SCHEDULED' || event.status === 'DEAD_LETTER') {
+      if (
+        event.status === 'SENT' ||
+        event.status === 'RETRY_SCHEDULED' ||
+        event.status === 'DEAD_LETTER'
+      ) {
         this.loadMessageDetail(event.messageId);
       }
     }
@@ -352,10 +406,10 @@ export class DispatchStore {
     };
   }
 
-  private upsertMessage(incoming: Message): void {
+  private upsertMessage(incoming: Message, incrementTotal: boolean): void {
+    const existed = this.messagesState().some((item) => item.id === incoming.id);
     this.messagesState.update((items) => {
-      const exists = items.some((item) => item.id === incoming.id);
-      if (exists) {
+      if (existed) {
         return items.map((item) => (item.id === incoming.id ? incoming : item));
       }
       if (this.pageState() !== 0) {
@@ -367,6 +421,20 @@ export class DispatchStore {
       }
       return [incoming, ...items].slice(0, this.pageSizeState());
     });
+
+    if (incrementTotal && !existed) {
+      this.totalElementsState.update((total) => total + 1);
+      if (this.totalPagesState() === 0) {
+        this.totalPagesState.set(1);
+      }
+    }
+  }
+
+  private clearTransientNetworkError(): void {
+    const current = this.feedbackState();
+    if (current?.kind === 'error' && current.problem?.status === 0) {
+      this.feedbackState.set(null);
+    }
   }
 
   private recordError(error: unknown, fallbackMessage: string): void {

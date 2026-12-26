@@ -1,6 +1,15 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { QueueMetrics } from '@domain/models/worker.model';
 
+export function resolveDefaultMailpitUrl(hostname?: string): string {
+  const host =
+    hostname ||
+    (typeof globalThis.location?.hostname === 'string' && globalThis.location.hostname.length > 0
+      ? globalThis.location.hostname
+      : 'localhost');
+  return `http://${host}:8025`;
+}
+
 @Component({
   selector: 'py-queue-metrics',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -165,7 +174,7 @@ import { QueueMetrics } from '@domain/models/worker.model';
 })
 export class QueueMetricsComponent {
   readonly metrics = input.required<QueueMetrics>();
-  readonly mailpitUrl = input('http://localhost:8025');
+  readonly mailpitUrl = input(resolveDefaultMailpitUrl());
 
   readonly pendingCount = computed(
     () => this.metrics().queuedCount + this.metrics().processingCount,

@@ -17,11 +17,16 @@ import { WorkerStripComponent } from './components/worker-strip';
   template: `
     <div class="console-layout">
       <div class="telemetry-strip">
-        <div class="stream-indicator" [attr.data-state]="store.connectionState()">
-          <span class="stream-dot" aria-hidden="true"></span>
-          <span>SSE Stream: {{ store.connectionState() }}</span>
-          @if (store.lastHeartbeatAt(); as beat) {
-            <span class="beat-time">· last beat {{ formatTime(beat) }}</span>
+        <div class="telemetry-left">
+          <div class="stream-indicator" [attr.data-state]="store.connectionState()">
+            <span class="stream-dot" aria-hidden="true"></span>
+            <span>SSE Stream: {{ store.connectionState() }}</span>
+            @if (store.lastHeartbeatAt(); as beat) {
+              <span class="beat-time">· last beat {{ formatTime(beat) }}</span>
+            }
+          </div>
+          @if (store.isClusterDegraded()) {
+            <span class="degraded-badge" role="status">Cluster telemetry degraded</span>
           }
         </div>
 
@@ -39,8 +44,8 @@ import { WorkerStripComponent } from './components/worker-strip';
         <section
           class="feedback-banner"
           [attr.data-kind]="feedback.kind"
-          role="status"
-          aria-live="polite"
+          [attr.role]="feedback.kind === 'error' ? 'alert' : 'status'"
+          [attr.aria-live]="feedback.kind === 'error' ? 'assertive' : 'polite'"
         >
           <div class="feedback-content">
             <div class="feedback-main">
@@ -122,6 +127,24 @@ import { WorkerStripComponent } from './components/worker-strip';
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 0.75rem;
+      }
+
+      .telemetry-left {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.55rem;
+      }
+
+      .degraded-badge {
+        padding: 0.3rem 0.65rem;
+        border-radius: 999px;
+        background-color: rgba(245, 158, 11, 0.14);
+        border: 1px solid rgba(245, 158, 11, 0.45);
+        color: var(--py-status-retry);
+        font-family: var(--py-font-mono);
+        font-size: 0.72rem;
+        font-weight: 600;
       }
 
       .stream-indicator {
