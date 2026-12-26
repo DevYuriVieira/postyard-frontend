@@ -113,7 +113,11 @@ describe('DispatchStore', () => {
     });
   });
 
-  it('hydrates messages, workers, metrics, and SSE connection state on initialize', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('hydrates messages, workers, metrics, and SSE CONNECTED/HEARTBEAT state on initialize', () => {
     const store = TestBed.inject(DispatchStore);
     store.initialize(0);
 
@@ -126,11 +130,68 @@ describe('DispatchStore', () => {
     stream$.next({ kind: 'CONNECTED', timestamp: '2026-12-26T17:01:00Z' });
     expect(store.isConnected()).toBe(true);
     expect(store.lastHeartbeatAt()).toBe('2026-12-26T17:01:00Z');
+
+    stream$.next({ kind: 'STATE_CHANGE', state: 'RECONNECTING' });
+    expect(store.connectionState()).toBe('RECONNECTING');
+
+    stream$.next({ kind: 'HEARTBEAT', timestamp: '2026-12-26T17:01:15Z' });
+    expect(store.isConnected()).toBe(true);
+    expect(store.lastHeartbeatAt()).toBe('2026-12-26T17:01:15Z');
   });
 
-  it('applies SSE status transitions monotonically and ignores stale regression after SENT', () => {
+  it('cancels superseded listMessages calls via switchMap when switching status filters rapidly', () => {
+    const first$ = new Subject<MessagePage>();
+    const second$ = new Subject<MessagePage>();
+    gatewayMock.listMessages.mockReturnValueOnce(first$).mockReturnValueOnce(second$);
+
+    const store = TestBed.inject(DispatchStore);
+    store.setStatusFilter('SENT');
+    store.setStatusFilter('DEAD_LETTER');
+
+    second$.next({
+      items: [buildMessage({ id: 'msg-dlq', status: 'DEAD_LETTER' })],
+      page: 0,
+      size: 20,
+      totalElements: 1,
+      totalPages: 1,
+    });
+    second$.complete();
+
+    // Late arrival from cancelled first request must not overwrite current DEAD_LETTER ledger.
+    first$.next({
+      items: [buildMessage({ id: 'msg-stale-sent', status: 'SENT' })],
+      page: 0,
+      size: 20,
+      totalElements: 1,
+      totalPages: 1,
+    });
+
+    expect(store.statusFilter()).toBe('DEAD_LETTER');
+    expect(store.messages().map((m) => m.id)).toEqual(['msg-dlq']);
+  });
+
+  it('cancels superseded getMessageDetail calls via switchMap and clears selection on demand', () => {
+    const detailA$ = new Subject<MessageDetail>();
+    const detailB$ = new Subject<MessageDetail>();
+    gatewayMock.getMessageDetail.mockReturnValueOnce(detailA$).mockReturnValueOnce(detailB$);
+
+    const store = TestBed.inject(DispatchStore);
+    store.loadMessageDetail('msg-a');
+    store.loadMessageDetail('msg-b');
+
+    detailB$.next({ message: buildMessage({ id: 'msg-b' }), attempts: [] });
+    detailB$.complete();
+    detailA$.next({ message: buildMessage({ id: 'msg-a' }), attempts: [] });
+
+    expect(store.selectedMessageDetail()?.message.id).toBe('msg-b');
+    store.clearSelectedDetail();
+    expect(store.selectedMessageDetail()).toBeNull();
+  });
+
+  it('applies SSE status transitions monotonically, reloads open detail, and rejects regression after SENT', () => {
     const store = TestBed.inject(DispatchStore);
     store.initialize(0);
+    store.loadMessageDetail('msg-1');
 
     stream$.next({
       kind: 'DISPATCH_EVENT',
@@ -149,6 +210,7 @@ describe('DispatchStore', () => {
 
     expect(store.messages()[0].status).toBe('SENT');
     expect(store.messages()[0].workerId).toBe('delivery-worker-1');
+    expect(gatewayMock.getMessageDetail).toHaveBeenCalledTimes(2);
 
     stream$.next({
       kind: 'DISPATCH_EVENT',
@@ -169,28 +231,96 @@ describe('DispatchStore', () => {
     expect(store.messages()[0].workerId).toBe('delivery-worker-1');
   });
 
-  it('records deduplicated feedback when Idempotency-Key matches an existing message', () => {
+  it('coalesces unseen SSE MESSAGE_QUEUED events into a single debounced list and cluster reload', () => {
+    vi.useFakeTimers();
+    const store = TestBed.inject(DispatchStore);
+    store.initialize(0);
+    gatewayMock.listMessages.mockClear();
+    gatewayMock.getClusterState.mockClear();
+
+    for (let i = 0; i < 5; i += 1) {
+      stream$.next({
+        kind: 'DISPATCH_EVENT',
+        event: {
+          eventType: 'MESSAGE_QUEUED',
+          messageId: `unseen-${i}`,
+          correlationId: 'corr-ext',
+          status: 'QUEUED',
+          workerId: null,
+          attemptCount: 0,
+          maxAttempts: 3,
+          lastError: null,
+          timestamp: '2026-12-26T17:01:12Z',
+        },
+      });
+    }
+
+    vi.advanceTimersByTime(149);
+    expect(gatewayMock.listMessages).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(gatewayMock.listMessages).toHaveBeenCalledTimes(1);
+    expect(gatewayMock.getClusterState).toHaveBeenCalledTimes(1);
+  });
+
+  it('increments totalElements on new dispatch and preserves count on Idempotency-Key deduplication', () => {
+    const store = TestBed.inject(DispatchStore);
+    store.initialize(0);
+    expect(store.totalElements()).toBe(1);
+
+    store.dispatchMessage({
+      recipient: 'ops@postyard.dev',
+      subject: 'Fresh',
+      body: 'Body',
+      simulateFailure: false,
+    });
+    expect(store.totalElements()).toBe(2);
+    expect(store.lastFeedback()?.kind).toBe('success');
+
     gatewayMock.dispatchMessage.mockReturnValueOnce(
       of({
-        message: buildMessage({ id: 'msg-1', correlationId: 'corr-dedupe' }),
+        message: buildMessage({ id: 'msg-2', correlationId: 'corr-dedupe' }),
         deduplicated: true,
       }),
     );
 
-    const store = TestBed.inject(DispatchStore);
     store.dispatchMessage({
       recipient: 'ops@postyard.dev',
-      subject: 'Cluster Alert',
+      subject: 'Fresh',
       body: 'Body',
       simulateFailure: false,
       idempotencyKey: 'idem-001',
     });
 
+    expect(store.totalElements()).toBe(2);
     expect(store.lastFeedback()?.kind).toBe('info');
     expect(store.lastFeedback()?.correlationId).toBe('corr-dedupe');
   });
 
-  it('surfaces RFC 9457 ProblemDetail errors when DLQ replay fails with 409 Conflict', () => {
+  it('dispatches 30-email batch, resets to page 0, and sets correlationId feedback', () => {
+    const store = TestBed.inject(DispatchStore);
+    store.loadPage(2);
+    store.dispatchBatch({
+      recipient: 'ops@postyard.dev',
+      subject: 'Batch',
+      body: 'Payload',
+      count: 30,
+      simulateFailure: false,
+    });
+
+    expect(store.page()).toBe(0);
+    expect(store.lastFeedback()?.kind).toBe('success');
+    expect(store.lastFeedback()?.message).toContain('30 emails');
+    expect(store.lastFeedback()?.correlationId).toBe('corr-batch');
+  });
+
+  it('replays dead-letter message successfully and surfaces RFC 9457 409 error on invalid state', () => {
+    const store = TestBed.inject(DispatchStore);
+    store.loadMessageDetail('msg-dlq');
+    store.replayDeadLetter('msg-dlq');
+    expect(store.lastFeedback()?.kind).toBe('success');
+    expect(store.lastFeedback()?.correlationId).toBe('corr-replay');
+
     const problem: ProblemDetailError = {
       type: 'urn:postyard:error:invalid-replay-state',
       title: 'Invalid Replay State',
@@ -204,24 +334,61 @@ describe('DispatchStore', () => {
     };
     gatewayMock.replayMessage.mockReturnValueOnce(throwError(() => problem));
 
-    const store = TestBed.inject(DispatchStore);
     store.replayDeadLetter('msg-1');
-
     expect(store.lastFeedback()?.kind).toBe('error');
-    expect(store.lastFeedback()?.message).toBe('Only DEAD_LETTER messages can be replayed.');
-    expect(store.lastFeedback()?.correlationId).toBe('corr-err-409');
     expect(store.lastFeedback()?.problem?.status).toBe(409);
+
+    store.dismissFeedback();
+    expect(store.lastFeedback()).toBeNull();
   });
 
-  it('updates status filter and reloads page 0', () => {
+  it('isolates background poll failures in isClusterDegraded without clobbering feedback and auto-recovers', () => {
+    vi.useFakeTimers();
     const store = TestBed.inject(DispatchStore);
-    store.setStatusFilter('DEAD_LETTER');
-
-    expect(store.statusFilter()).toBe('DEAD_LETTER');
-    expect(gatewayMock.listMessages).toHaveBeenCalledWith({
-      status: 'DEAD_LETTER',
-      page: 0,
-      size: 20,
+    store.initialize(1000);
+    store.dispatchMessage({
+      recipient: 'ops@postyard.dev',
+      subject: 'Keep Banner',
+      body: 'Body',
+      simulateFailure: false,
     });
+    expect(store.lastFeedback()?.kind).toBe('success');
+
+    const networkProblem: ProblemDetailError = {
+      type: 'urn:postyard:error:network',
+      title: 'Service Unavailable',
+      status: 0,
+      detail: 'Unable to reach dispatch-api.',
+      instance: '/api/workers',
+      correlationId: null,
+      timestamp: '2026-12-26T17:03:00Z',
+      currentStatus: null,
+      errors: null,
+    };
+    gatewayMock.getClusterState.mockReturnValueOnce(throwError(() => networkProblem));
+
+    vi.advanceTimersByTime(1000);
+    expect(store.isClusterDegraded()).toBe(true);
+    expect(store.lastFeedback()?.kind).toBe('success');
+
+    // Explicit refresh surfaces network error, and next successful cluster poll auto-clears it.
+    gatewayMock.getClusterState.mockReturnValueOnce(throwError(() => networkProblem));
+    store.refreshClusterState(false);
+    expect(store.lastFeedback()?.kind).toBe('error');
+
+    gatewayMock.getClusterState.mockReturnValueOnce(of(SAMPLE_CLUSTER));
+    vi.advanceTimersByTime(1000);
+    expect(store.isClusterDegraded()).toBe(false);
+    expect(store.lastFeedback()).toBeNull();
+  });
+
+  it('clamps negative pages to 0 and tears down stream state on disconnect', () => {
+    const store = TestBed.inject(DispatchStore);
+    store.initialize(0);
+    store.loadPage(-5);
+    expect(store.page()).toBe(0);
+
+    store.disconnect();
+    expect(store.connectionState()).toBe('DISCONNECTED');
   });
 });

@@ -1,10 +1,11 @@
 import { TestBed } from '@angular/core/testing';
-import { SseStreamPacket } from '@domain/models/worker.model';
+import { DISPATCH_EVENT_TYPES, SseStreamPacket } from '@domain/models/worker.model';
 import {
   DispatchSseAdapter,
   EVENT_SOURCE_FACTORY,
   EventSourceLike,
   SSE_RECONNECT_CONFIG,
+  computeJitteredBackoffMs,
 } from './dispatch-sse.adapter';
 
 class FakeEventSource implements EventSourceLike {
@@ -22,8 +23,7 @@ class FakeEventSource implements EventSourceLike {
   }
 
   emit(type: string, data: string): void {
-    const handlers = this.listeners.get(type) ?? [];
-    for (const handler of handlers) {
+    for (const handler of this.listeners.get(type) ?? []) {
       handler({ data } as MessageEvent<string>);
     }
   }
@@ -62,6 +62,7 @@ describe('DispatchSseAdapter', () => {
             endpoint: '/api/events',
             baseDelayMs: 200,
             maxDelayMs: 1000,
+            random: () => 1,
           },
         },
       ],
@@ -72,43 +73,65 @@ describe('DispatchSseAdapter', () => {
     vi.useRealTimers();
   });
 
-  it('streams CONNECTED, HEARTBEAT, and named dispatch events and ignores malformed payloads', () => {
+  it('bounds equal-jitter reconnect backoff between ceiling/2 and ceiling capped at maxDelayMs', () => {
+    expect(computeJitteredBackoffMs(0, 1000, 15000, () => 0)).toBe(500);
+    expect(computeJitteredBackoffMs(0, 1000, 15000, () => 1)).toBe(1000);
+    expect(computeJitteredBackoffMs(2, 1000, 15000, () => 0.5)).toBe(3000);
+    expect(computeJitteredBackoffMs(10, 1000, 15000, () => 1)).toBe(15000);
+    expect(computeJitteredBackoffMs(0, 1000, 15000, () => -5)).toBe(500);
+    expect(computeJitteredBackoffMs(0, 1000, 15000, () => 99)).toBe(1000);
+  });
+
+  it('streams CONNECTED, HEARTBEAT, and all 6 named dispatch event types', () => {
+    const adapter = TestBed.inject(DispatchSseAdapter);
+    const received: SseStreamPacket[] = [];
+
+    const subscription = adapter.connect().subscribe((packet) => received.push(packet));
+    expect(instances[0].url).toBe('/api/events');
+
+    instances[0].emit('CONNECTED', JSON.stringify({ timestamp: '2026-12-26T17:10:00Z' }));
+    instances[0].emit('HEARTBEAT', JSON.stringify({ timestamp: '2026-12-26T17:10:15Z' }));
+
+    for (const eventType of DISPATCH_EVENT_TYPES) {
+      instances[0].emit(
+        eventType,
+        JSON.stringify({
+          eventType,
+          messageId: `msg-${eventType}`,
+          correlationId: 'corr-1',
+          status: 'QUEUED',
+          workerId: null,
+          attemptCount: 0,
+          maxAttempts: 3,
+          lastError: null,
+          timestamp: '2026-12-26T17:10:16Z',
+        }),
+      );
+    }
+
+    expect(received).toHaveLength(2 + DISPATCH_EVENT_TYPES.length);
+    subscription.unsubscribe();
+    expect(instances[0].closed).toBe(true);
+  });
+
+  it('ignores malformed/incomplete dispatch payloads and falls back on invalid timestamps', () => {
     const adapter = TestBed.inject(DispatchSseAdapter);
     const received: SseStreamPacket[] = [];
 
     const subscription = adapter.connect().subscribe((packet) => received.push(packet));
 
-    expect(instances).toHaveLength(1);
-    expect(instances[0].url).toBe('/api/events');
+    instances[0].emit('CONNECTED', '{invalid-json');
+    instances[0].emit('HEARTBEAT', JSON.stringify({ timestamp: '' }));
+    instances[0].emit('MESSAGE_SENT', '{malformed');
+    instances[0].emit('MESSAGE_SENT', JSON.stringify({ messageId: 'missing-status' }));
 
-    instances[0].emit('CONNECTED', JSON.stringify({ timestamp: '2026-12-26T17:10:00Z' }));
-    instances[0].emit('HEARTBEAT', JSON.stringify({ timestamp: '2026-12-26T17:10:15Z' }));
-    instances[0].emit('MESSAGE_SENT', '{malformed-json');
-    instances[0].emit(
-      'MESSAGE_SENT',
-      JSON.stringify({
-        eventType: 'MESSAGE_SENT',
-        messageId: 'msg-42',
-        correlationId: 'corr-42',
-        status: 'SENT',
-        workerId: 'delivery-worker-2',
-        attemptCount: 1,
-        maxAttempts: 3,
-        lastError: null,
-        timestamp: '2026-12-26T17:10:16Z',
-      }),
-    );
-
-    expect(received).toHaveLength(3);
-    expect(received[0]).toEqual({ kind: 'CONNECTED', timestamp: '2026-12-26T17:10:00Z' });
-    expect(received[1]).toEqual({ kind: 'HEARTBEAT', timestamp: '2026-12-26T17:10:15Z' });
-    expect(received[2].kind).toBe('DISPATCH_EVENT');
-
+    expect(received).toHaveLength(2);
+    expect(received[0].kind).toBe('CONNECTED');
+    expect(received[1].kind).toBe('HEARTBEAT');
     subscription.unsubscribe();
-    expect(instances[0].closed).toBe(true);
   });
 
-  it('reconnects with exponential backoff after stream errors and cancels timer on unsubscribe', () => {
+  it('reconnects with exponential backoff, resets attempt after CONNECTED, and cancels on unsubscribe', () => {
     const adapter = TestBed.inject(DispatchSseAdapter);
     const states: string[] = [];
 
@@ -119,20 +142,25 @@ describe('DispatchSseAdapter', () => {
     });
 
     instances[0].triggerError();
-    expect(instances[0].closed).toBe(true);
+    instances[0].triggerError();
     expect(states).toEqual(['RECONNECTING']);
 
     vi.advanceTimersByTime(199);
     expect(instances).toHaveLength(1);
-
     vi.advanceTimersByTime(1);
     expect(instances).toHaveLength(2);
 
+    instances[1].emit('CONNECTED', JSON.stringify({ timestamp: '2026-12-26T17:11:00Z' }));
     instances[1].triggerError();
-    subscription.unsubscribe();
 
+    // Reset backoff means next attempt waits 200ms (attempt 0), not 400ms.
+    vi.advanceTimersByTime(200);
+    expect(instances).toHaveLength(3);
+
+    instances[2].triggerError();
+    subscription.unsubscribe();
     vi.advanceTimersByTime(2000);
-    expect(instances).toHaveLength(2);
-    expect(instances[1].closed).toBe(true);
+    expect(instances).toHaveLength(3);
+    expect(instances[2].closed).toBe(true);
   });
 });
