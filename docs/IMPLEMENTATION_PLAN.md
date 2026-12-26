@@ -20,8 +20,8 @@ Target stack: **Angular 22** (100% TypeScript Single-File Components · Clean Ar
 - [x] Build `message-table.ts` with status filter tabs, visible `correlationId` trace badge, expandable delivery attempt audit log, and one-click **Replay DLQ**.
 
 ## Phase 4: Multi-Stage Non-Root Docker, Unit Tests & CI
-- [ ] Create multi-stage `Dockerfile` (`node:22-alpine` -> `nginxinc/nginx-unprivileged:1.27-alpine` with `nginx/default.conf`, compatible with `read_only: true` + `cap_drop: [ALL]`).
-- [ ] Write focused Vitest specs covering `DispatchStore`, `ComposeFormComponent`, and `MessageTableComponent`.
-- [ ] Enforce in CI: every `.ts` file `<= 500` lines, 100% English, zero split `.html`/`.css`/`.scss`/`.js` component/script files, minimal comments.
-- [ ] Verify end-to-end integration against `postyard-backend` running with `docker compose up --scale delivery-worker=3` (including `X-Correlation-ID` propagation and RFC 9457 error rendering).
-- [ ] Add `.github/workflows/ci.yml` running Vitest + `<= 500 LOC` gate + `ng build` + Docker build + Trivy scan.
+- [x] Create multi-stage `Dockerfile` (`node:22-alpine` -> `nginxinc/nginx-unprivileged:1.27-alpine` with `nginx/default.conf`, compatible with `read_only: true` + `cap_drop: [ALL]`).
+- [x] Write focused Vitest specs covering `DispatchStore`, `ComposeFormComponent`, and `MessageTableComponent`.
+- [x] Enforce in CI: every `.ts` file `<= 500` lines, 100% English, zero split `.html`/`.css`/`.scss`/`.js` component/script files, minimal comments.
+- [ ] Verify end-to-end integration against `postyard-backend` running with `docker compose up --scale delivery-worker=3` (SPA, `X-Correlation-ID`, SSE `CONNECTED`, and RFC 9457 `400` verified live; full `scripts/verify-e2e.sh` pending two `postyard-backend` runtime fixes).
+- [x] Add `.github/workflows/ci.yml` running Vitest + `<= 500 LOC` gate + `ng build` + Docker build + Trivy scan.
