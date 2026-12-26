@@ -5,8 +5,8 @@ Target stack: **Angular 22** (100% TypeScript Single-File Components · Clean Ar
 **Strict Engineering Rules:** 100% English · Zero `.html`/`.css`/`.scss`/`.js` component/script files · Clean Code & Clean Architecture · Max 500 LOC per file · Minimal comments (critical invariants only).
 
 ## Phase 1: Angular 22 Bootstrap & Dev Proxy
-- [ ] Scaffold Angular 22 standalone/zoneless project with `--inline-template --inline-style` (TypeScript + JSON configs only, matching `@angular/core ^22.1.2` + `vitest`).
-- [ ] Configure `proxy.conf.json` for local `ng serve` (`/api` -> `http://localhost:8080`) matching Nginx reverse proxy routing.
+- [x] Scaffold Angular 22 standalone/zoneless project with `--inline-template --inline-style` (TypeScript + JSON configs only, matching `@angular/core ^22.1.2` + `vitest`).
+- [x] Configure `proxy.conf.json` for local `ng serve` (`/api` -> `http://localhost:8080`) matching Nginx reverse proxy routing.
 
 ## Phase 2: Clean Architecture Layers (`domain`, `application`, `infrastructure`)
 - [ ] Implement pure `domain/models` matching `dispatch-api` REST & SSE contracts.
