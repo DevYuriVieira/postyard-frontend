@@ -14,10 +14,10 @@ Target stack: **Angular 22** (100% TypeScript Single-File Components · Clean Ar
 - [x] Implement `infrastructure/http/dispatch-http.adapter.ts` and `infrastructure/sse/dispatch-sse.adapter.ts` (`EventSource('/api/events')` with clean teardown and reconnect).
 
 ## Phase 3: Presentation Console (100% TypeScript SFCs)
-- [ ] Build `compose-form.ts` (Reactive Forms validation, optional `Idempotency-Key`, `simulateFailure` toggle, and one-click "Dispatch 30-Email Batch" button).
-- [ ] Build `worker-strip.ts` showing active scaled `delivery-worker` container hostnames, heartbeat status, and processed counts.
-- [ ] Build `queue-metrics.ts` (Pending / Retrying / Sent / DLQ counters + Mailpit link).
-- [ ] Build `message-table.ts` with status filter tabs, visible `correlationId` trace badge, expandable delivery attempt audit log, and one-click **Replay DLQ**.
+- [x] Build `compose-form.ts` (Reactive Forms validation, optional `Idempotency-Key`, `simulateFailure` toggle, and one-click "Dispatch 30-Email Batch" button).
+- [x] Build `worker-strip.ts` showing active scaled `delivery-worker` container hostnames, heartbeat status, and processed counts.
+- [x] Build `queue-metrics.ts` (Pending / Retrying / Sent / DLQ counters + Mailpit link).
+- [x] Build `message-table.ts` with status filter tabs, visible `correlationId` trace badge, expandable delivery attempt audit log, and one-click **Replay DLQ**.
 
 ## Phase 4: Multi-Stage Non-Root Docker, Unit Tests & CI
 - [ ] Create multi-stage `Dockerfile` (`node:22-alpine` -> `nginxinc/nginx-unprivileged:1.27-alpine` with `nginx/default.conf`, compatible with `read_only: true` + `cap_drop: [ALL]`).
