@@ -11,14 +11,20 @@ COPY src ./src
 
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine
+FROM alpine:3.24
 
-COPY --chown=101:101 nginx/default.conf /etc/nginx/conf.d/default.conf
-COPY --from=builder --chown=101:101 /app/dist/postyard-frontend/browser /usr/share/nginx/html
+RUN apk upgrade --no-cache \
+    && apk add --no-cache nginx \
+    && rm -f /etc/nginx/http.d/default.conf \
+    && mkdir -p /var/cache/nginx /usr/share/nginx/html \
+    && chown -R 100:101 /var/cache/nginx /usr/share/nginx/html
 
-USER 101
+COPY --chown=100:101 nginx/nginx.conf /etc/nginx/nginx.conf
+COPY --chown=100:101 nginx/default.conf /etc/nginx/http.d/default.conf
+COPY --from=builder --chown=100:101 /app/dist/postyard-frontend/browser /usr/share/nginx/html
+
+USER 100:101
 
 EXPOSE 8080
 
-# Bypass /docker-entrypoint.d scripts so the container runs cleanly under read_only: true.
 ENTRYPOINT ["nginx", "-g", "daemon off;"]

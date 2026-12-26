@@ -16,7 +16,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp:mode=1777
-      - /var/cache/nginx:uid=101,gid=101,mode=0755
+      - /var/cache/nginx:uid=100,gid=101,mode=0755
     cap_drop:
       - ALL
     security_opt:
