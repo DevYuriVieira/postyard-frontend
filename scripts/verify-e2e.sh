@@ -23,15 +23,18 @@ wait_for_url() {
   return 1
 }
 
-echo "[e2e] Verifying containerized Nginx SPA and security headers at ${FRONTEND_URL}..."
+echo "[e2e] Verifying containerized Nginx SPA, CSP, cache, and security headers at ${FRONTEND_URL}..."
 wait_for_url "${FRONTEND_URL}/" "postyard-frontend"
 
-spa_headers=$(curl -fsSI "${FRONTEND_URL}/")
+spa_headers=$(curl -fsSI "${FRONTEND_URL}/" | tr -d '\r')
 grep -qi "X-Content-Type-Options: nosniff" <<< "$spa_headers"
 grep -qi "X-Frame-Options: SAMEORIGIN" <<< "$spa_headers"
 grep -qi "Referrer-Policy: strict-origin-when-cross-origin" <<< "$spa_headers"
+grep -qi "Permissions-Policy: camera=()" <<< "$spa_headers"
+grep -qi "Content-Security-Policy: default-src 'self'" <<< "$spa_headers"
+grep -qi "Cache-Control: no-cache" <<< "$spa_headers"
 grep -qi "X-Correlation-ID:" <<< "$spa_headers"
-echo "[e2e] SPA headers and Nginx X-Correlation-ID verified."
+echo "[e2e] SPA headers, CSP, cache policy, and X-Correlation-ID verified."
 
 echo "[e2e] Verifying >= ${EXPECTED_WORKERS} scaled delivery-worker replicas through Nginx /api/workers..."
 elapsed=0
@@ -51,7 +54,12 @@ if (( active_workers < EXPECTED_WORKERS )); then
   echo "[e2e] Expected >= ${EXPECTED_WORKERS} workers via proxy, saw ${active_workers}" >&2
   exit 1
 fi
-echo "[e2e] Observed ${active_workers} live worker replicas behind Nginx edge proxy."
+api_corr_count=$(curl -fsSI "${FRONTEND_URL}/api/workers" | tr -d '\r' | grep -ci "^X-Correlation-ID:" || true)
+if [[ "$api_corr_count" != "1" ]]; then
+  echo "[e2e] Expected exactly 1 X-Correlation-ID header on /api/workers, got ${api_corr_count}" >&2
+  exit 1
+fi
+echo "[e2e] Observed ${active_workers} live worker replicas and single canonical X-Correlation-ID."
 
 echo "[e2e] Verifying zero-buffered SSE CONNECTED handshake at ${FRONTEND_URL}/api/events..."
 sse_sample=$(curl -sS --max-time 5 -N "${FRONTEND_URL}/api/events" || true)
@@ -90,11 +98,28 @@ fi
 replay_headers=$(curl -sS -D - -o /dev/null -X POST "${FRONTEND_URL}/api/messages" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: ${IDEMPOTENCY_KEY}" \
-  -d '{"recipient":"e2e@postyard.dev","subject":"Frontend E2E Probe","body":"Verified through Nginx edge proxy","simulateFailure":false}')
+  -d '{"recipient":"e2e@postyard.dev","subject":"Frontend E2E Probe","body":"Verified through Nginx edge proxy","simulateFailure":false}' | tr -d '\r')
 grep -qi "HTTP/1.1 200" <<< "$replay_headers"
 grep -qi "X-Idempotency-Replayed: true" <<< "$replay_headers"
 echo "[e2e] Idempotency-Key replay protection verified."
 
-echo "[e2e] Verifying Mailpit inbox reachability at ${MAILPIT_URL}/readyz..."
+echo "[e2e] Verifying Mailpit inbox delivery at ${MAILPIT_URL}..."
 wait_for_url "${MAILPIT_URL}/readyz" "mailpit"
-echo "[e2e] PASSED: Postyard frontend edge proxy, SSE, RFC 9457 errors, idempotency, and worker cluster verified."
+elapsed=0
+mailpit_total=0
+while (( elapsed < TIMEOUT_SECONDS )); do
+  mailpit_total=$(
+    curl -fsS "${MAILPIT_URL}/api/v1/messages?limit=1" |
+      node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.total || 0);"
+  )
+  if (( mailpit_total >= 1 )); then
+    break
+  fi
+  sleep 2
+  elapsed=$((elapsed + 2))
+done
+if (( mailpit_total < 1 )); then
+  echo "[e2e] Expected >= 1 delivered email in Mailpit, got ${mailpit_total}" >&2
+  exit 1
+fi
+echo "[e2e] PASSED: Nginx edge proxy, CSP, SSE, RFC 9457, idempotency, ${active_workers} workers, and Mailpit delivery (${mailpit_total}) verified."

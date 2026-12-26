@@ -35,7 +35,7 @@ jobs:
         run: npm ci
       - name: TypeScript strict typecheck
         run: npm run typecheck
-      - name: Run Vitest unit suite with coverage
+      - name: Run Vitest white-box & black-box suite with coverage
         run: npm run test:coverage
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
@@ -46,29 +46,37 @@ jobs:
         run: npm run build
 
   container-security:
-    name: Hardened Docker Build, Smoke Test & Trivy Scan
+    name: Hardened Docker Build, Playwright UAT/WCAG & Trivy Scan
     runs-on: ubuntu-latest
     needs: [hygiene-gate, verify-app]
     steps:
       - uses: actions/checkout@v4
-      - name: Build non-root nginx-unprivileged OCI image
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Playwright & Axe dependencies
+        run: npm ci
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Build hardened non-root Alpine 3.24 Nginx image
         run: docker build -t postyard-frontend:ci .
-      - name: Smoke-test container under read_only + cap_drop ALL
+      - name: Run hardened container and execute Playwright UAT, WCAG 2.1 AA, and Edge Security specs
         run: |
-          docker run -d --name postyard-frontend-smoke \
+          docker run -d --name postyard-frontend-ci \
             --add-host=dispatch-api:127.0.0.1 \
             --read-only \
             --tmpfs /tmp:mode=1777 \
-            --tmpfs /var/cache/nginx:uid=100,gid=101,mode=0755 \
+            --tmpfs /var/cache/nginx:uid=1001,gid=1001,mode=0755 \
             --cap-drop=ALL \
             --security-opt=no-new-privileges:true \
             -p 18088:8080 \
             postyard-frontend:ci
-          trap 'docker rm -f postyard-frontend-smoke >/dev/null 2>&1 || true' EXIT
+          trap 'docker rm -f postyard-frontend-ci >/dev/null 2>&1 || true' EXIT
           sleep 2
-          headers=$(curl -fsSI http://127.0.0.1:18088/)
-          grep -qi "X-Content-Type-Options: nosniff" <<< "$headers"
-          grep -qi "X-Correlation-ID:" <<< "$headers"
+          PLAYWRIGHT_BASE_URL=http://127.0.0.1:18088 \
+          PLAYWRIGHT_CHECK_EDGE_HEADERS=true \
+          npx playwright test e2e/acceptance.spec.ts e2e/accessibility-security.spec.ts
       - name: Scan OCI image with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
         with:
