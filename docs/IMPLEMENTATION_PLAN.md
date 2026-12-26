@@ -9,9 +9,9 @@ Target stack: **Angular 22** (100% TypeScript Single-File Components · Clean Ar
 - [x] Configure `proxy.conf.json` for local `ng serve` (`/api` -> `http://localhost:8080`) matching Nginx reverse proxy routing.
 
 ## Phase 2: Clean Architecture Layers (`domain`, `application`, `infrastructure`)
-- [ ] Implement pure `domain/models` matching `dispatch-api` REST & SSE contracts.
-- [ ] Implement `application/ports/dispatch-gateway.port.ts` and `application/store/dispatch.store.ts` (`signal` + `computed`).
-- [ ] Implement `infrastructure/http/dispatch-http.adapter.ts` and `infrastructure/sse/dispatch-sse.adapter.ts` (`EventSource('/api/events')` with clean teardown and reconnect).
+- [x] Implement pure `domain/models` matching `dispatch-api` REST & SSE contracts.
+- [x] Implement `application/ports/dispatch-gateway.port.ts` and `application/store/dispatch.store.ts` (`signal` + `computed`).
+- [x] Implement `infrastructure/http/dispatch-http.adapter.ts` and `infrastructure/sse/dispatch-sse.adapter.ts` (`EventSource('/api/events')` with clean teardown and reconnect).
 
 ## Phase 3: Presentation Console (100% TypeScript SFCs)
 - [ ] Build `compose-form.ts` (Reactive Forms validation, optional `Idempotency-Key`, `simulateFailure` toggle, and one-click "Dispatch 30-Email Batch" button).
