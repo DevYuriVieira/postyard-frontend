@@ -82,8 +82,8 @@ if [[ "$problem_status" != "400" ]]; then
 fi
 grep -q "urn:postyard:error:validation-failed" <<< "$problem_body"
 grep -q '"errors"' <<< "$problem_body"
-grep -q '"correlationId"' <<< "$problem_body"
-echo "[e2e] RFC 9457 ProblemDetail + correlationId verified."
+grep -q "\"correlationId\":\"${CORRELATION_ID}\"" <<< "$problem_body"
+echo "[e2e] RFC 9457 ProblemDetail + upstream X-Correlation-ID preservation (${CORRELATION_ID}) verified."
 
 echo "[e2e] Verifying Idempotency-Key deduplication (202 -> 200 X-Idempotency-Replayed)..."
 first_code=$(curl -sS -o /dev/null -w "%{http_code}" -X POST "${FRONTEND_URL}/api/messages" \
