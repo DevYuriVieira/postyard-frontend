@@ -16,6 +16,8 @@ src/app/
     models/
       message.model.ts                    # Message, DeliveryAttempt, MessageStatus, ProblemDetailError, monotonic guard
       worker.model.ts                     # ActiveWorker, QueueMetrics, ClusterState, DispatchEvent, SseStreamPacket
+    utils/
+      time-format.ts                      # Shared cached Intl.DateTimeFormat 24-hour clock formatter
   application/
     ports/
       dispatch-gateway.port.ts            # Segregated DispatchGatewayPort (REST) + DispatchStreamPort (SSE)
@@ -34,7 +36,8 @@ src/app/
         compose-form.ts                   # Reactive Form: single email, Idempotency-Key, simulateFailure + Batch 30
         worker-strip.ts                   # Live cards of scaled delivery-worker containers + zoneless stale clock
         queue-metrics.ts                  # KPI bar: Pending, Retrying, Sent, Dead-Letter + dynamic Mailpit link
-        message-table.ts                  # Filterable ledger, trace badges, pagination, and Replay DLQ
+        status-filter-tabs.ts             # WAI-ARIA 1.2 roving-tabindex status filter tablist (Arrow/Home/End keys)
+        message-table.ts                  # Filterable ledger, one-click Trace ID copy, pagination, and Replay DLQ
         attempt-audit-drawer.ts           # Expandable per-attempt SMTP audit trail sub-component
 e2e/
   acceptance.spec.ts                      # Playwright black-box user acceptance tests (UAT)
@@ -53,7 +56,7 @@ scripts/
 
 ## 2. Nginx Reverse Proxy Responsibilities (`nginx/`)
 
-1. **Single Public Entrypoint:** Serves the compiled Angular 22 SPA and proxies `/api/*` directly to `http://dispatch-api:8080` across the shared Docker bridge `postyard_edge_net`.
-2. **Edge Rate Limiting:** Applies `limit_req_zone` (`20 req/s`, burst `40`) on `/api/` to protect `dispatch-api` at the proxy boundary.
-3. **Zero-Buffering SSE:** Dedicated `location = /api/events` disables `proxy_buffering`, sets `Connection ''` with HTTP/1.1, extends `proxy_read_timeout`, and uses `proxy_hide_header X-Correlation-ID` so Nginx emits a single canonical correlation header.
+1. **Single Public Entrypoint:** Serves the compiled Angular 22 SPA and proxies `/api/*` directly to `http://dispatch-api:8080` across `postyard_edge_net`, using Docker's embedded DNS (`resolver 127.0.0.11 valid=10s`) so `dispatch-api` container restarts never cause cached-IP `502` errors.
+2. **Edge Rate Limiting & Payload Cap:** Applies `limit_req_zone` (`20 req/s`, burst `40`) and `client_max_body_size 128k` on `/api/` to protect `dispatch-api` at the proxy boundary.
+3. **Zero-Buffering SSE & Trace Preservation:** Dedicated `location = /api/events` disables `proxy_buffering`, sets `Connection ''` with HTTP/1.1, extends `proxy_read_timeout`, preserves incoming `X-Correlation-ID` headers (`map $http_x_correlation_id $correlation_id`), and hides duplicate upstream headers.
 4. **Hardened Non-Root Runtime & Caching:** Runs patched `nginx 1.30.9-r0` on `alpine:3.24` under dedicated UID/GID `1001:1001` (`postyard`) on port `8080` with `read_only: true`, `cap_drop: [ALL]`, `server_tokens off`, `Content-Security-Policy`, `Permissions-Policy`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Cache-Control: no-cache` for `index.html`, `immutable` caching for hashed bundles, and `gzip_vary on`.

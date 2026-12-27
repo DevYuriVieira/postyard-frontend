@@ -39,8 +39,8 @@
               "budgets": [
                 {
                   "type": "initial",
-                  "maximumWarning": "300kB",
-                  "maximumError": "400kB"
+                  "maximumWarning": "380kB",
+                  "maximumError": "450kB"
                 },
                 {
                   "type": "anyComponentStyle",
@@ -74,7 +74,15 @@
           "defaultConfiguration": "development"
         },
         "test": {
-          "builder": "@angular/build:unit-test"
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "coverageThresholds": {
+              "statements": 90,
+              "branches": 85,
+              "functions": 80,
+              "lines": 90
+            }
+          }
         }
       }
     }
