@@ -48,7 +48,7 @@ describe('MessageTableComponent', () => {
     fixture.detectChanges();
 
     const element = fixture.nativeElement as HTMLElement;
-    expect(element.textContent).toContain('corr-trace-9...');
+    expect(element.textContent).toContain('corr-trace-99887766');
     expect(element.textContent).toContain('short-corr');
     expect(element.querySelectorAll('th[scope="col"]')).toHaveLength(6);
     expect(element.querySelectorAll('.sim-badge')).toHaveLength(1);
@@ -60,10 +60,10 @@ describe('MessageTableComponent', () => {
     expect(replayed).toEqual(['msg-dlq-01']);
   });
 
-  it('emits status filter changes and sets aria-selected on active tab', () => {
+  it('emits status filter changes, enforces roving tabindex, and supports Arrow/Home/End keys', () => {
     const fixture = TestBed.createComponent(MessageTableComponent);
     fixture.componentRef.setInput('messages', [DLQ_MESSAGE]);
-    fixture.componentRef.setInput('activeFilter', 'DEAD_LETTER');
+    fixture.componentRef.setInput('activeFilter', null);
 
     const filters: Array<MessageStatus | null> = [];
     fixture.componentInstance.filterChange.subscribe((status) => filters.push(status));
@@ -72,11 +72,42 @@ describe('MessageTableComponent', () => {
     const tabs = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>(
       '.filter-tab',
     );
-    const deadLetterTab = Array.from(tabs).find((tab) => tab.textContent?.trim() === 'DEAD LETTER');
-    expect(deadLetterTab?.getAttribute('aria-selected')).toBe('true');
+    expect(tabs[0].getAttribute('tabindex')).toBe('0');
+    expect(tabs[1].getAttribute('tabindex')).toBe('-1');
 
-    deadLetterTab?.click();
-    expect(filters).toEqual(['DEAD_LETTER']);
+    tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    tabs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'End' }));
+    tabs[5].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
+    tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+
+    expect(filters).toEqual(['QUEUED', 'DEAD_LETTER', null, 'DEAD_LETTER']);
+  });
+
+  it('copies correlationId to clipboard and shows temporary Copied feedback', () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(globalThis.navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const fixture = TestBed.createComponent(MessageTableComponent);
+    fixture.componentRef.setInput('messages', [DLQ_MESSAGE]);
+    fixture.detectChanges();
+
+    const traceBtn = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+      '.trace-badge',
+    );
+    traceBtn?.click();
+    fixture.detectChanges();
+
+    expect(writeText).toHaveBeenCalledWith('corr-trace-99887766');
+    expect(traceBtn?.textContent?.trim()).toBe('Copied!');
+
+    vi.advanceTimersByTime(1500);
+    fixture.detectChanges();
+    expect(traceBtn?.textContent).toContain('corr-trace-99887766');
+    vi.useRealTimers();
   });
 
   it('toggles audit selection emitting selectMessage then clearSelection', () => {

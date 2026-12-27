@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { ConsoleFeedback, DispatchStore } from '@application/store/dispatch.store';
+import { formatClockTime } from '@domain/utils/time-format';
 import { ComposeFormComponent } from './components/compose-form';
 import { MessageTableComponent } from './components/message-table';
 import { QueueMetricsComponent } from './components/queue-metrics';
@@ -22,7 +23,9 @@ import { WorkerStripComponent } from './components/worker-strip';
             <span class="stream-dot" aria-hidden="true"></span>
             <span>SSE Stream: {{ store.connectionState() }}</span>
             @if (store.lastHeartbeatAt(); as beat) {
-              <span class="beat-time">· last beat {{ formatTime(beat) }}</span>
+              <span class="beat-time">
+                · last beat <time [attr.datetime]="beat" [title]="beat">{{ formatTime(beat) }}</time>
+              </span>
             }
           </div>
           @if (store.isClusterDegraded()) {
@@ -98,6 +101,7 @@ import { WorkerStripComponent } from './components/worker-strip';
       <py-message-table
         [messages]="store.filteredMessages()"
         [activeFilter]="store.statusFilter()"
+        [selectedMessageId]="store.selectedMessageId()"
         [selectedDetail]="store.selectedMessageDetail()"
         [isLoading]="store.isLoading()"
         [isDetailLoading]="store.isDetailLoading()"
@@ -295,10 +299,6 @@ export class ConsolePage implements OnInit, OnDestroy {
   }
 
   formatTime(iso: string): string {
-    const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) {
-      return '--:--:--';
-    }
-    return date.toLocaleTimeString('en-US', { hour12: false });
+    return formatClockTime(iso);
   }
 }

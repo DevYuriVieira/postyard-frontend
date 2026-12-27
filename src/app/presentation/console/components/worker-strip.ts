@@ -7,6 +7,7 @@ import {
   signal,
 } from '@angular/core';
 import { ActiveWorker } from '@domain/models/worker.model';
+import { formatClockTime } from '@domain/utils/time-format';
 
 const HEARTBEAT_STALE_THRESHOLD_MS = 12_000;
 const HEARTBEAT_CLOCK_TICK_MS = 3_000;
@@ -50,11 +51,19 @@ const HEARTBEAT_CLOCK_TICK_MS = 3_000;
               </div>
               <div>
                 <dt>Last Beat</dt>
-                <dd>{{ formatTime(worker.lastBeatAt) }}</dd>
+                <dd>
+                  <time [attr.datetime]="worker.lastBeatAt" [title]="worker.lastBeatAt">
+                    {{ formatTime(worker.lastBeatAt) }}
+                  </time>
+                </dd>
               </div>
               <div>
                 <dt>Started</dt>
-                <dd>{{ formatTime(worker.startedAt) }}</dd>
+                <dd>
+                  <time [attr.datetime]="worker.startedAt" [title]="worker.startedAt">
+                    {{ formatTime(worker.startedAt) }}
+                  </time>
+                </dd>
               </div>
             </dl>
           </article>
@@ -224,8 +233,12 @@ export class WorkerStripComponent {
   readonly clockNowMs = input<number | null>(null);
 
   constructor() {
-    // Tick a local signal so Zoneless + OnPush re-evaluates staleness even when polling stalls.
-    const timer = setInterval(() => this.nowMs.set(Date.now()), HEARTBEAT_CLOCK_TICK_MS);
+    // Tick a local signal while visible so Zoneless + OnPush re-evaluates staleness when polling stalls.
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        this.nowMs.set(Date.now());
+      }
+    }, HEARTBEAT_CLOCK_TICK_MS);
     this.destroyRef.onDestroy(() => clearInterval(timer));
   }
 
@@ -239,10 +252,6 @@ export class WorkerStripComponent {
   }
 
   formatTime(iso: string): string {
-    const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) {
-      return '--:--:--';
-    }
-    return date.toLocaleTimeString('en-US', { hour12: false });
+    return formatClockTime(iso);
   }
 }

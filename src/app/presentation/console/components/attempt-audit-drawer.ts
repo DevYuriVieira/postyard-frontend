@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { Message, MessageDetail } from '@domain/models/message.model';
+import { formatClockTime } from '@domain/utils/time-format';
 
 @Component({
   selector: 'py-attempt-audit-drawer',
@@ -34,7 +35,9 @@ import { Message, MessageDetail } from '@domain/models/message.model';
                 <span class="attempt-trace" [title]="attempt.correlationId">
                   {{ shortId(attempt.correlationId) }}
                 </span>
-                <span class="attempt-time">{{ formatTime(attempt.createdAt) }}</span>
+                <time class="attempt-time" [attr.datetime]="attempt.createdAt" [title]="attempt.createdAt">
+                  {{ formatTime(attempt.createdAt) }}
+                </time>
                 @if (attempt.errorMessage) {
                   <span class="attempt-err">{{ attempt.errorMessage }}</span>
                 }
@@ -148,9 +151,6 @@ export class AttemptAuditDrawerComponent {
   }
 
   formatTime(iso: string): string {
-    const date = new Date(iso);
-    return Number.isNaN(date.getTime())
-      ? '--:--:--'
-      : date.toLocaleTimeString('en-US', { hour12: false });
+    return formatClockTime(iso);
   }
 }
