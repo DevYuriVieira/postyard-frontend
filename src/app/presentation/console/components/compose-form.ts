@@ -57,6 +57,8 @@ const BATCH_DISPATCH_COUNT = 30;
                 type="text"
                 formControlName="idempotencyKey"
                 placeholder="order-2026-0001"
+                [attr.aria-invalid]="showError('idempotencyKey')"
+                [attr.aria-describedby]="showError('idempotencyKey') ? 'py-idempotency-error' : null"
               />
               <button
                 type="button"
@@ -66,9 +68,21 @@ const BATCH_DISPATCH_COUNT = 30;
               >
                 Generate
               </button>
+              @if (form.controls.idempotencyKey.value.length > 0) {
+                <button
+                  type="button"
+                  class="btn-inline"
+                  title="Clear Idempotency-Key"
+                  (click)="clearIdempotencyKey()"
+                >
+                  Clear
+                </button>
+              }
             </div>
             @if (showError('idempotencyKey')) {
-              <span class="field-error">Idempotency-Key must not exceed 128 characters.</span>
+              <span id="py-idempotency-error" class="field-error">
+                Idempotency-Key must not exceed 128 characters.
+              </span>
             }
           </div>
         </div>
@@ -80,9 +94,13 @@ const BATCH_DISPATCH_COUNT = 30;
             type="text"
             formControlName="subject"
             placeholder="Release notification: worker scale-out verified"
+            [attr.aria-invalid]="showError('subject')"
+            [attr.aria-describedby]="showError('subject') ? 'py-subject-error' : null"
           />
           @if (showError('subject')) {
-            <span class="field-error">Subject is required (max 180 characters).</span>
+            <span id="py-subject-error" class="field-error">
+              Subject is required (max 180 characters).
+            </span>
           }
         </div>
 
@@ -93,9 +111,13 @@ const BATCH_DISPATCH_COUNT = 30;
             rows="3"
             formControlName="body"
             placeholder="Enter the email payload to dispatch through Mailpit SMTP..."
+            [attr.aria-invalid]="showError('body')"
+            [attr.aria-describedby]="showError('body') ? 'py-body-error' : null"
           ></textarea>
           @if (showError('body')) {
-            <span class="field-error">Message body is required (max 10,000 characters).</span>
+            <span id="py-body-error" class="field-error">
+              Message body is required (max 10,000 characters).
+            </span>
           }
         </div>
 
@@ -123,7 +145,6 @@ const BATCH_DISPATCH_COUNT = 30;
         background-color: var(--py-bg-surface);
         border: 1px solid var(--py-border-subtle);
       }
-
       .compose-header {
         display: flex;
         align-items: center;
@@ -132,49 +153,41 @@ const BATCH_DISPATCH_COUNT = 30;
         gap: 0.75rem;
         margin-bottom: 1rem;
       }
-
       .compose-title {
         margin: 0;
         font-size: 0.95rem;
         font-weight: 700;
         color: var(--py-text-primary);
       }
-
       .compose-subtitle {
         margin: 0.2rem 0 0;
         font-size: 0.78rem;
         color: var(--py-text-secondary);
       }
-
       form {
         display: flex;
         flex-direction: column;
         gap: 0.85rem;
       }
-
       .field-row {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 0.85rem;
       }
-
       .field-group {
         display: flex;
         flex-direction: column;
         gap: 0.35rem;
       }
-
       .field-group label {
         font-size: 0.76rem;
         font-weight: 600;
         color: var(--py-text-secondary);
       }
-
       .optional-tag {
         font-weight: 400;
         color: var(--py-text-muted);
       }
-
       input[type='email'],
       input[type='text'],
       textarea {
@@ -188,23 +201,19 @@ const BATCH_DISPATCH_COUNT = 30;
         font-size: 0.84rem;
         transition: border-color 140ms ease;
       }
-
       input[type='email']:focus,
       input[type='text']:focus,
       textarea:focus {
         border-color: var(--py-accent);
       }
-
       textarea {
         resize: vertical;
         min-height: 4.5rem;
       }
-
       .input-with-action {
         display: flex;
         gap: 0.45rem;
       }
-
       .btn-inline {
         padding: 0 0.75rem;
         border-radius: var(--py-radius-sm);
@@ -216,17 +225,14 @@ const BATCH_DISPATCH_COUNT = 30;
         cursor: pointer;
         white-space: nowrap;
       }
-
       .btn-inline:hover {
         color: var(--py-text-primary);
         border-color: var(--py-accent);
       }
-
       .field-error {
         font-size: 0.74rem;
         color: #fca5a5;
       }
-
       .form-footer {
         display: flex;
         align-items: center;
@@ -235,7 +241,6 @@ const BATCH_DISPATCH_COUNT = 30;
         gap: 0.9rem;
         padding-top: 0.35rem;
       }
-
       .toggle-control {
         display: inline-flex;
         align-items: flex-start;
@@ -244,24 +249,20 @@ const BATCH_DISPATCH_COUNT = 30;
         color: var(--py-text-secondary);
         font-size: 0.8rem;
       }
-
       .toggle-control input {
         margin-top: 0.2rem;
         accent-color: var(--py-status-retry);
       }
-
       .toggle-control strong {
         display: block;
         color: var(--py-text-primary);
         font-weight: 600;
       }
-
       .toggle-control small {
         display: block;
         font-size: 0.72rem;
         color: var(--py-text-muted);
       }
-
       .btn-primary,
       .btn-batch {
         padding: 0.55rem 1rem;
@@ -271,34 +272,28 @@ const BATCH_DISPATCH_COUNT = 30;
         cursor: pointer;
         transition: opacity 140ms ease, background-color 140ms ease;
       }
-
       .btn-primary {
         border: 1px solid var(--py-accent);
         background-color: var(--py-accent-strong);
         color: #ffffff;
       }
-
       .btn-primary:hover:not(:disabled) {
         background-color: var(--py-accent);
         color: #0b1120;
       }
-
       .btn-batch {
         border: 1px solid rgba(167, 139, 250, 0.45);
         background-color: rgba(167, 139, 250, 0.14);
         color: #c4b5fd;
       }
-
       .btn-batch:hover:not(:disabled) {
         background-color: rgba(167, 139, 250, 0.24);
       }
-
       .btn-primary:disabled,
       .btn-batch:disabled {
         opacity: 0.55;
         cursor: not-allowed;
       }
-
       @media (max-width: 720px) {
         .field-row {
           grid-template-columns: 1fr;
@@ -336,6 +331,10 @@ export class ComposeFormComponent {
         ? `py-${crypto.randomUUID()}`
         : `py-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
     this.form.controls.idempotencyKey.setValue(key);
+  }
+
+  clearIdempotencyKey(): void {
+    this.form.controls.idempotencyKey.setValue('');
   }
 
   onDispatchSingle(): void {

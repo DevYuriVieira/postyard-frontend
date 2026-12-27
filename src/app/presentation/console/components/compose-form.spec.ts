@@ -88,16 +88,46 @@ describe('ComposeFormComponent', () => {
     expect(component.form.controls.body.invalid).toBe(true);
   });
 
-  it('generates a py-prefixed idempotency key when clicking Generate', () => {
+  it('generates and clears a py-prefixed idempotency key via inline buttons', () => {
     const fixture = TestBed.createComponent(ComposeFormComponent);
     fixture.detectChanges();
 
-    const generateButton = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
-      '.btn-inline',
-    );
+    const element = fixture.nativeElement as HTMLElement;
+    const generateButton = element.querySelector<HTMLButtonElement>('.btn-inline');
     generateButton?.click();
+    fixture.detectChanges();
 
     expect(fixture.componentInstance.form.controls.idempotencyKey.value).toMatch(/^py-/);
+
+    const inlineButtons = element.querySelectorAll<HTMLButtonElement>('.btn-inline');
+    expect(inlineButtons).toHaveLength(2);
+    inlineButtons[1].click();
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.form.controls.idempotencyKey.value).toBe('');
+    expect(element.querySelectorAll('.btn-inline')).toHaveLength(1);
+  });
+
+  it('wires aria-invalid and aria-describedby across subject, body, and idempotencyKey errors', () => {
+    const fixture = TestBed.createComponent(ComposeFormComponent);
+    const component = fixture.componentInstance;
+
+    component.form.controls.subject.setValue('');
+    component.form.controls.body.setValue('');
+    component.form.controls.idempotencyKey.setValue('k'.repeat(129));
+    component.onDispatchSingle();
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('#py-subject')?.getAttribute('aria-describedby')).toBe(
+      'py-subject-error',
+    );
+    expect(element.querySelector('#py-body')?.getAttribute('aria-describedby')).toBe(
+      'py-body-error',
+    );
+    expect(element.querySelector('#py-idempotency')?.getAttribute('aria-describedby')).toBe(
+      'py-idempotency-error',
+    );
   });
 
   it('emits a 30-email batch payload when valid and blocks batch dispatch when form is invalid', () => {
