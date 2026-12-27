@@ -56,16 +56,14 @@ export class DispatchStore {
   private readonly totalElementsState = signal(0);
   private readonly totalPagesState = signal(0);
   private readonly statusFilterState = signal<MessageStatus | null>(null);
-
   private readonly workersState = signal<readonly ActiveWorker[]>([]);
   private readonly metricsState = signal<QueueMetrics>(EMPTY_QUEUE_METRICS);
+  private readonly selectedIdState = signal<string | null>(null);
   private readonly selectedDetailState = signal<MessageDetail | null>(null);
   private readonly detailLoadingState = signal(false);
-
   private readonly connectionStateSignal = signal<SseConnectionState>('DISCONNECTED');
   private readonly lastHeartbeatState = signal<string | null>(null);
   private readonly clusterDegradedState = signal(false);
-
   private readonly isLoadingState = signal(false);
   private readonly isSubmittingState = signal(false);
   private readonly replayingIdState = signal<string | null>(null);
@@ -74,7 +72,9 @@ export class DispatchStore {
   private readonly sseRefreshTrigger$ = new Subject<{ readonly reloadMessages: boolean }>();
   private readonly messageLoad$ = new Subject<MessageLoadRequest>();
   private readonly detailLoad$ = new Subject<string>();
-  private subscriptions = new Subscription();
+  private readonly clusterLoad$ = new Subject<boolean>();
+  private readonly pipelineSubscriptions = new Subscription();
+  private sessionSubscriptions = new Subscription();
 
   readonly messages = this.messagesState.asReadonly();
   readonly page = this.pageState.asReadonly();
@@ -82,16 +82,14 @@ export class DispatchStore {
   readonly totalElements = this.totalElementsState.asReadonly();
   readonly totalPages = this.totalPagesState.asReadonly();
   readonly statusFilter = this.statusFilterState.asReadonly();
-
   readonly workers = this.workersState.asReadonly();
   readonly metrics = this.metricsState.asReadonly();
+  readonly selectedMessageId = this.selectedIdState.asReadonly();
   readonly selectedMessageDetail = this.selectedDetailState.asReadonly();
   readonly isDetailLoading = this.detailLoadingState.asReadonly();
-
   readonly connectionState = this.connectionStateSignal.asReadonly();
   readonly lastHeartbeatAt = this.lastHeartbeatState.asReadonly();
   readonly isClusterDegraded = this.clusterDegradedState.asReadonly();
-
   readonly isLoading = this.isLoadingState.asReadonly();
   readonly isSubmitting = this.isSubmittingState.asReadonly();
   readonly replayingMessageId = this.replayingIdState.asReadonly();
@@ -102,31 +100,29 @@ export class DispatchStore {
     const items = this.messagesState();
     return filter ? items.filter((item) => item.status === filter) : items;
   });
-
   readonly activeWorkerCount = computed(() => this.workersState().length);
-
   readonly pendingCount = computed(
     () => this.metricsState().queuedCount + this.metricsState().processingCount,
   );
-
   readonly hasDeadLetters = computed(() => this.metricsState().deadLetterCount > 0);
   readonly isConnected = computed(() => this.connectionStateSignal() === 'CONNECTED');
 
   constructor() {
     this.wireLoadPipelines();
-    this.destroyRef.onDestroy(() => this.disconnect());
+    this.destroyRef.onDestroy(() => {
+      this.disconnect();
+      this.pipelineSubscriptions.unsubscribe();
+    });
   }
 
   initialize(pollIntervalMs = DEFAULT_POLL_INTERVAL_MS): void {
     this.disconnect();
-    this.subscriptions = new Subscription();
-    this.wireLoadPipelines();
+    this.sessionSubscriptions = new Subscription();
     this.connectionStateSignal.set('CONNECTING');
-
     this.refreshAll();
 
     // Coalesce bursty SSE events (e.g., 30-email batches) into single cluster/list refreshes.
-    this.subscriptions.add(
+    this.sessionSubscriptions.add(
       this.sseRefreshTrigger$.pipe(debounceTime(SSE_REFRESH_DEBOUNCE_MS)).subscribe((trigger) => {
         this.refreshClusterState(true);
         if (trigger.reloadMessages) {
@@ -135,7 +131,7 @@ export class DispatchStore {
       }),
     );
 
-    this.subscriptions.add(
+    this.sessionSubscriptions.add(
       this.stream.connect().subscribe({
         next: (packet) => this.handleStreamPacket(packet),
         error: () => this.connectionStateSignal.set('RECONNECTING'),
@@ -143,27 +139,46 @@ export class DispatchStore {
     );
 
     if (pollIntervalMs > 0) {
-      this.subscriptions.add(
-        interval(pollIntervalMs).subscribe(() => this.refreshClusterState(true)),
+      this.sessionSubscriptions.add(
+        interval(pollIntervalMs).subscribe(() => {
+          if (!this.isDocumentHidden()) {
+            this.refreshClusterState(true);
+          }
+        }),
+      );
+    }
+
+    if (typeof document !== 'undefined') {
+      const onVisibility = (): void => {
+        if (!this.isDocumentHidden()) {
+          this.refreshClusterState(true);
+          this.messageLoad$.next({ page: this.pageState(), showLoading: false });
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibility);
+      this.sessionSubscriptions.add(() =>
+        document.removeEventListener('visibilitychange', onVisibility),
       );
     }
   }
 
   disconnect(): void {
-    this.subscriptions.unsubscribe();
-    this.subscriptions = new Subscription();
+    this.sessionSubscriptions.unsubscribe();
+    this.sessionSubscriptions = new Subscription();
     this.connectionStateSignal.set('DISCONNECTED');
   }
 
   setStatusFilter(status: MessageStatus | null): void {
     this.statusFilterState.set(status);
     this.pageState.set(0);
+    this.clearSelectedDetail();
     this.messageLoad$.next({ page: 0, showLoading: true });
   }
 
   loadPage(page: number): void {
     const safePage = Math.max(0, page);
     this.pageState.set(safePage);
+    this.clearSelectedDetail();
     this.messageLoad$.next({ page: safePage, showLoading: true });
   }
 
@@ -173,28 +188,19 @@ export class DispatchStore {
   }
 
   refreshClusterState(silentOnError = false): void {
-    const sub = this.gateway.getClusterState().subscribe({
-      next: (state) => {
-        this.workersState.set(state.workers);
-        this.metricsState.set(state.metrics);
-        this.clusterDegradedState.set(false);
-        this.clearTransientNetworkError();
-      },
-      error: (error: unknown) => {
-        this.clusterDegradedState.set(true);
-        if (!silentOnError) {
-          this.recordError(error, 'Failed to fetch worker cluster state.');
-        }
-      },
-    });
-    this.subscriptions.add(sub);
+    this.clusterLoad$.next(silentOnError);
   }
 
   loadMessageDetail(id: string): void {
+    this.selectedIdState.set(id);
+    if (this.selectedDetailState()?.message.id !== id) {
+      this.selectedDetailState.set(null);
+    }
     this.detailLoad$.next(id);
   }
 
   clearSelectedDetail(): void {
+    this.selectedIdState.set(null);
     this.selectedDetailState.set(null);
   }
 
@@ -202,72 +208,76 @@ export class DispatchStore {
     this.isSubmittingState.set(true);
     this.feedbackState.set(null);
 
-    const sub = this.gateway
-      .dispatchMessage(payload)
-      .pipe(finalize(() => this.isSubmittingState.set(false)))
-      .subscribe({
-        next: (result) => {
-          this.upsertMessage(result.message, !result.deduplicated);
-          this.refreshClusterState(true);
-          this.feedbackState.set({
-            kind: result.deduplicated ? 'info' : 'success',
-            message: result.deduplicated
-              ? `Idempotency-Key matched existing message (${result.message.status}).`
-              : `Email queued for ${result.message.recipient}.`,
-            correlationId: result.message.correlationId,
-          });
-        },
-        error: (error: unknown) => this.recordError(error, 'Failed to dispatch email.'),
-      });
-    this.subscriptions.add(sub);
+    this.pipelineSubscriptions.add(
+      this.gateway
+        .dispatchMessage(payload)
+        .pipe(finalize(() => this.isSubmittingState.set(false)))
+        .subscribe({
+          next: (result) => {
+            this.upsertMessage(result.message, !result.deduplicated);
+            this.refreshClusterState(true);
+            this.feedbackState.set({
+              kind: result.deduplicated ? 'info' : 'success',
+              message: result.deduplicated
+                ? `Idempotency-Key matched existing message (${result.message.status}).`
+                : `Email queued for ${result.message.recipient}.`,
+              correlationId: result.message.correlationId,
+            });
+          },
+          error: (error: unknown) => this.recordError(error, 'Failed to dispatch email.'),
+        }),
+    );
   }
 
   dispatchBatch(payload: BatchPayload): void {
     this.isSubmittingState.set(true);
     this.feedbackState.set(null);
 
-    const sub = this.gateway
-      .dispatchBatch(payload)
-      .pipe(finalize(() => this.isSubmittingState.set(false)))
-      .subscribe({
-        next: (result) => {
-          this.pageState.set(0);
-          this.messageLoad$.next({ page: 0, showLoading: false });
-          this.refreshClusterState(true);
-          this.feedbackState.set({
-            kind: 'success',
-            message: `Queued ${result.count} emails for batch delivery.`,
-            correlationId: result.correlationId,
-          });
-        },
-        error: (error: unknown) => this.recordError(error, 'Failed to dispatch batch.'),
-      });
-    this.subscriptions.add(sub);
+    this.pipelineSubscriptions.add(
+      this.gateway
+        .dispatchBatch(payload)
+        .pipe(finalize(() => this.isSubmittingState.set(false)))
+        .subscribe({
+          next: (result) => {
+            this.pageState.set(0);
+            this.messageLoad$.next({ page: 0, showLoading: false });
+            this.refreshClusterState(true);
+            this.feedbackState.set({
+              kind: 'success',
+              message: `Queued ${result.count} emails for batch delivery.`,
+              correlationId: result.correlationId,
+            });
+          },
+          error: (error: unknown) => this.recordError(error, 'Failed to dispatch batch.'),
+        }),
+    );
   }
 
   replayDeadLetter(id: string): void {
     this.replayingIdState.set(id);
     this.feedbackState.set(null);
 
-    const sub = this.gateway
-      .replayMessage(id)
-      .pipe(finalize(() => this.replayingIdState.set(null)))
-      .subscribe({
-        next: (replayed) => {
-          this.upsertMessage(replayed, false);
-          if (this.selectedDetailState()?.message.id === id) {
-            this.loadMessageDetail(id);
-          }
-          this.refreshClusterState(true);
-          this.feedbackState.set({
-            kind: 'success',
-            message: 'Dead-letter message re-queued for delivery.',
-            correlationId: replayed.correlationId,
-          });
-        },
-        error: (error: unknown) => this.recordError(error, 'Failed to replay dead-letter message.'),
-      });
-    this.subscriptions.add(sub);
+    this.pipelineSubscriptions.add(
+      this.gateway
+        .replayMessage(id)
+        .pipe(finalize(() => this.replayingIdState.set(null)))
+        .subscribe({
+          next: (replayed) => {
+            this.upsertMessage(replayed, false);
+            if (this.selectedIdState() === id) {
+              this.loadMessageDetail(id);
+            }
+            this.refreshClusterState(true);
+            this.feedbackState.set({
+              kind: 'success',
+              message: 'Dead-letter message re-queued for delivery.',
+              correlationId: replayed.correlationId,
+            });
+          },
+          error: (error: unknown) =>
+            this.recordError(error, 'Failed to replay dead-letter message.'),
+        }),
+    );
   }
 
   dismissFeedback(): void {
@@ -275,8 +285,7 @@ export class DispatchStore {
   }
 
   private wireLoadPipelines(): void {
-    // Cancel superseded list/detail requests so rapid tab switches cannot apply stale responses.
-    this.subscriptions.add(
+    this.pipelineSubscriptions.add(
       this.messageLoad$
         .pipe(
           switchMap(({ page, showLoading }) => {
@@ -284,11 +293,7 @@ export class DispatchStore {
               this.isLoadingState.set(true);
             }
             return this.gateway
-              .listMessages({
-                status: this.statusFilterState(),
-                page,
-                size: this.pageSizeState(),
-              })
+              .listMessages({ status: this.statusFilterState(), page, size: this.pageSizeState() })
               .pipe(
                 finalize(() => {
                   if (showLoading) {
@@ -311,7 +316,7 @@ export class DispatchStore {
         }),
     );
 
-    this.subscriptions.add(
+    this.pipelineSubscriptions.add(
       this.detailLoad$
         .pipe(
           switchMap((id) => {
@@ -325,29 +330,53 @@ export class DispatchStore {
             );
           }),
         )
-        .subscribe((detail) => this.selectedDetailState.set(detail)),
+        .subscribe((detail) => {
+          if (this.selectedIdState() === detail.message.id) {
+            this.selectedDetailState.set(detail);
+          }
+        }),
+    );
+
+    this.pipelineSubscriptions.add(
+      this.clusterLoad$
+        .pipe(
+          switchMap((silentOnError) =>
+            this.gateway.getClusterState().pipe(
+              catchError((error: unknown) => {
+                this.clusterDegradedState.set(true);
+                if (!silentOnError) {
+                  this.recordError(error, 'Failed to fetch worker cluster state.');
+                }
+                return EMPTY;
+              }),
+            ),
+          ),
+        )
+        .subscribe((state) => {
+          this.workersState.set(state.workers);
+          this.metricsState.set(state.metrics);
+          this.clusterDegradedState.set(false);
+          this.clearTransientNetworkError();
+        }),
     );
   }
 
   private handleStreamPacket(packet: SseStreamPacket): void {
-    switch (packet.kind) {
-      case 'CONNECTED':
-      case 'HEARTBEAT':
-        this.connectionStateSignal.set('CONNECTED');
-        this.lastHeartbeatState.set(packet.timestamp);
-        this.clearTransientNetworkError();
-        return;
-      case 'STATE_CHANGE':
-        this.connectionStateSignal.set(packet.state);
-        return;
-      case 'DISPATCH_EVENT':
-        this.applyDispatchEvent(packet.event);
-        return;
+    if (packet.kind === 'CONNECTED' || packet.kind === 'HEARTBEAT') {
+      this.connectionStateSignal.set('CONNECTED');
+      this.lastHeartbeatState.set(packet.timestamp);
+      this.clearTransientNetworkError();
+    } else if (packet.kind === 'STATE_CHANGE') {
+      this.connectionStateSignal.set(packet.state);
+    } else {
+      this.applyDispatchEvent(packet.event);
     }
   }
 
   private applyDispatchEvent(event: DispatchEvent): void {
     let foundInCurrentList = false;
+    let evictedFromActiveFilter = false;
+    const activeFilter = this.statusFilterState();
 
     this.messagesState.update((items) =>
       items.map((item) => {
@@ -355,7 +384,11 @@ export class DispatchStore {
           return item;
         }
         foundInCurrentList = true;
-        return this.mergeEventIntoMessage(item, event);
+        const merged = this.mergeEventIntoMessage(item, event);
+        if (activeFilter !== null && merged.status !== activeFilter) {
+          evictedFromActiveFilter = true;
+        }
+        return merged;
       }),
     );
 
@@ -365,20 +398,16 @@ export class DispatchStore {
         ...selected,
         message: this.mergeEventIntoMessage(selected.message, event),
       });
-      if (
-        event.status === 'SENT' ||
-        event.status === 'RETRY_SCHEDULED' ||
-        event.status === 'DEAD_LETTER'
-      ) {
+      if (event.status !== 'QUEUED' && event.status !== 'PROCESSING') {
         this.loadMessageDetail(event.messageId);
       }
     }
 
     const shouldReloadList =
-      !foundInCurrentList &&
-      this.pageState() === 0 &&
-      (this.statusFilterState() === null || this.statusFilterState() === event.status);
-
+      evictedFromActiveFilter ||
+      (!foundInCurrentList &&
+        this.pageState() === 0 &&
+        (activeFilter === null || activeFilter === event.status));
     this.sseRefreshTrigger$.next({ reloadMessages: shouldReloadList });
   }
 
@@ -393,7 +422,6 @@ export class DispatchStore {
     ) {
       return current;
     }
-
     return {
       ...current,
       status: event.status,
@@ -412,11 +440,8 @@ export class DispatchStore {
       if (existed) {
         return items.map((item) => (item.id === incoming.id ? incoming : item));
       }
-      if (this.pageState() !== 0) {
-        return items;
-      }
       const filter = this.statusFilterState();
-      if (filter && filter !== incoming.status) {
+      if (this.pageState() !== 0 || (filter && filter !== incoming.status)) {
         return items;
       }
       return [incoming, ...items].slice(0, this.pageSizeState());
@@ -428,6 +453,10 @@ export class DispatchStore {
         this.totalPagesState.set(1);
       }
     }
+  }
+
+  private isDocumentHidden(): boolean {
+    return typeof document !== 'undefined' && document.visibilityState === 'hidden';
   }
 
   private clearTransientNetworkError(): void {
