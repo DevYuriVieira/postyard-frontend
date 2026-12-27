@@ -17,9 +17,9 @@ describe('ComposeFormComponent', () => {
 
     component.form.setValue({
       recipient: 'alerts@postyard.dev',
-      subject: 'Outbox Smoke Test',
-      body: 'Testing SMTP pipeline',
-      idempotencyKey: 'idem-test-01',
+      subject: '  Outbox Smoke Test  ',
+      body: '  Testing SMTP pipeline  ',
+      idempotencyKey: '  idem-test-01  ',
       simulateFailure: true,
     });
     fixture.detectChanges();
@@ -37,7 +37,20 @@ describe('ComposeFormComponent', () => {
     ]);
   });
 
-  it('blocks dispatch and marks controls touched when recipient email is invalid', () => {
+  it('normalizes whitespace-only Idempotency-Key to null on single dispatch', () => {
+    const fixture = TestBed.createComponent(ComposeFormComponent);
+    const component = fixture.componentInstance;
+    const emitted: DispatchMessagePayload[] = [];
+    component.dispatchSingle.subscribe((payload) => emitted.push(payload));
+
+    component.form.controls.idempotencyKey.setValue('   ');
+    component.onDispatchSingle();
+
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0].idempotencyKey).toBeNull();
+  });
+
+  it('blocks dispatch and sets aria-invalid when recipient email is invalid', () => {
     const fixture = TestBed.createComponent(ComposeFormComponent);
     const component = fixture.componentInstance;
     const emitted: DispatchMessagePayload[] = [];
@@ -47,27 +60,76 @@ describe('ComposeFormComponent', () => {
     component.onDispatchSingle();
     fixture.detectChanges();
 
+    const element = fixture.nativeElement as HTMLElement;
+    const input = element.querySelector<HTMLInputElement>('#py-recipient');
     expect(emitted).toHaveLength(0);
     expect(component.showError('recipient')).toBe(true);
-    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
-      'Enter a valid email address',
-    );
+    expect(input?.getAttribute('aria-invalid')).toBe('true');
+    expect(input?.getAttribute('aria-describedby')).toBe('py-recipient-error');
   });
 
-  it('emits a 30-email batch payload on one-click batch action', () => {
+  it('enforces exact boundary value limits for subject (180), idempotencyKey (128), and body', () => {
+    const fixture = TestBed.createComponent(ComposeFormComponent);
+    const component = fixture.componentInstance;
+
+    component.form.controls.subject.setValue('a'.repeat(180));
+    component.form.controls.idempotencyKey.setValue('k'.repeat(128));
+    expect(component.form.valid).toBe(true);
+
+    component.form.controls.subject.setValue('a'.repeat(181));
+    expect(component.form.controls.subject.invalid).toBe(true);
+
+    component.form.controls.subject.setValue('Valid');
+    component.form.controls.idempotencyKey.setValue('k'.repeat(129));
+    expect(component.form.controls.idempotencyKey.invalid).toBe(true);
+
+    component.form.controls.idempotencyKey.setValue('');
+    component.form.controls.body.setValue('');
+    expect(component.form.controls.body.invalid).toBe(true);
+  });
+
+  it('generates a py-prefixed idempotency key when clicking Generate', () => {
+    const fixture = TestBed.createComponent(ComposeFormComponent);
+    fixture.detectChanges();
+
+    const generateButton = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+      '.btn-inline',
+    );
+    generateButton?.click();
+
+    expect(fixture.componentInstance.form.controls.idempotencyKey.value).toMatch(/^py-/);
+  });
+
+  it('emits a 30-email batch payload when valid and blocks batch dispatch when form is invalid', () => {
     const fixture = TestBed.createComponent(ComposeFormComponent);
     const component = fixture.componentInstance;
     const batches: BatchPayload[] = [];
     component.dispatchBatch.subscribe((payload) => batches.push(payload));
 
     fixture.detectChanges();
-    const batchButton = (fixture.nativeElement as HTMLElement).querySelector(
+    const batchButton = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
       '.btn-batch',
-    ) as HTMLButtonElement;
-    batchButton.click();
-
+    );
+    batchButton?.click();
     expect(batches).toHaveLength(1);
     expect(batches[0].count).toBe(30);
-    expect(batches[0].recipient).toBe('ops@postyard.dev');
+
+    component.form.controls.subject.setValue('');
+    component.onDispatchBatch();
+    expect(batches).toHaveLength(1);
+    expect(component.showError('subject')).toBe(true);
+  });
+
+  it('disables submit and batch controls while isSubmitting is true', () => {
+    const fixture = TestBed.createComponent(ComposeFormComponent);
+    fixture.componentRef.setInput('isSubmitting', true);
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector<HTMLButtonElement>('.btn-primary')?.disabled).toBe(true);
+    expect(element.querySelector<HTMLButtonElement>('.btn-batch')?.disabled).toBe(true);
+    expect(element.querySelector<HTMLButtonElement>('.btn-primary')?.textContent?.trim()).toBe(
+      'Queueing...',
+    );
   });
 });

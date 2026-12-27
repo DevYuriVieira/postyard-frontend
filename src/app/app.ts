@@ -34,10 +34,10 @@ import { RouterOutlet } from '@angular/router';
         --py-border-subtle: #1f2937;
         --py-border-strong: #334155;
         --py-text-primary: #f8fafc;
-        --py-text-secondary: #94a3b8;
-        --py-text-muted: #64748b;
+        --py-text-secondary: #cbd5e1;
+        --py-text-muted: #94a3b8;
         --py-accent: #38bdf8;
-        --py-accent-strong: #0284c7;
+        --py-accent-strong: #0369a1;
         --py-status-queued: #38bdf8;
         --py-status-processing: #a78bfa;
         --py-status-retry: #f59e0b;
@@ -64,6 +64,26 @@ import { RouterOutlet } from '@angular/router';
         color: var(--py-text-primary);
         font-family: var(--py-font-sans);
         -webkit-font-smoothing: antialiased;
+      }
+
+      a:focus-visible,
+      button:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible {
+        outline: 2px solid var(--py-accent);
+        outline-offset: 2px;
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
       }
 
       .py-shell {

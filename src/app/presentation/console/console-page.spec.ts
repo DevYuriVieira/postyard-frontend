@@ -48,10 +48,12 @@ const SAMPLE_CLUSTER: ClusterState = {
 describe('ConsolePage', () => {
   let stream$: Subject<SseStreamPacket>;
   let replayMock: ReturnType<typeof vi.fn>;
+  let clusterMock: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     stream$ = new Subject<SseStreamPacket>();
     replayMock = vi.fn();
+    clusterMock = vi.fn(() => of(SAMPLE_CLUSTER));
 
     await TestBed.configureTestingModule({
       imports: [ConsolePage],
@@ -72,7 +74,7 @@ describe('ConsolePage', () => {
             dispatchBatch: () =>
               of({ correlationId: 'corr-batch', count: 30, items: [SAMPLE_MESSAGE] }),
             replayMessage: replayMock,
-            getClusterState: () => of(SAMPLE_CLUSTER),
+            getClusterState: clusterMock,
           },
         },
         {
@@ -83,7 +85,7 @@ describe('ConsolePage', () => {
     }).compileComponents();
   });
 
-  it('hydrates KPIs, scaled workers, SSE badge, and delivery ledger on init', () => {
+  it('hydrates KPIs, scaled workers, SSE badge, and disconnects cleanly on destroy', () => {
     const fixture = TestBed.createComponent(ConsolePage);
     fixture.detectChanges();
 
@@ -95,9 +97,12 @@ describe('ConsolePage', () => {
     expect(element.textContent).toContain('delivery-worker-1');
     expect(element.textContent).toContain('sre@postyard.dev');
     expect(element.textContent).toContain('Open Mailpit Inbox');
+
+    fixture.destroy();
+    expect(fixture.componentInstance.store.connectionState()).toBe('DISCONNECTED');
   });
 
-  it('renders RFC 9457 ProblemDetail error banner with correlationId and field errors', () => {
+  it('renders RFC 9457 error banner with role=alert, aria-live=assertive, and dismiss button', () => {
     const problem: ProblemDetailError = {
       type: 'urn:postyard:error:validation-failed',
       title: 'Validation Failed',
@@ -118,8 +123,43 @@ describe('ConsolePage', () => {
     fixture.detectChanges();
 
     const element = fixture.nativeElement as HTMLElement;
+    const banner = element.querySelector('.feedback-banner');
+    expect(banner?.getAttribute('role')).toBe('alert');
+    expect(banner?.getAttribute('aria-live')).toBe('assertive');
     expect(element.textContent).toContain('400 Validation Failed:');
     expect(element.textContent).toContain('corr-err-rfc9457');
     expect(element.textContent).toContain('recipient must be a valid email address');
+
+    element.querySelector<HTMLButtonElement>('.btn-dismiss')?.click();
+    fixture.detectChanges();
+    expect(element.querySelector('.feedback-banner')).toBeNull();
+  });
+
+  it('renders success feedback with role=status and aria-live=polite', () => {
+    const fixture = TestBed.createComponent(ConsolePage);
+    fixture.detectChanges();
+
+    fixture.componentInstance.store.dispatchMessage({
+      recipient: 'sre@postyard.dev',
+      subject: 'Hello',
+      body: 'Body',
+      simulateFailure: false,
+    });
+    fixture.detectChanges();
+
+    const banner = (fixture.nativeElement as HTMLElement).querySelector('.feedback-banner');
+    expect(banner?.getAttribute('role')).toBe('status');
+    expect(banner?.getAttribute('aria-live')).toBe('polite');
+  });
+
+  it('renders degraded telemetry badge when cluster polling fails', () => {
+    clusterMock.mockReturnValueOnce(throwError(() => new Error('Cluster timeout')));
+
+    const fixture = TestBed.createComponent(ConsolePage);
+    fixture.detectChanges();
+
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+      'Cluster telemetry degraded',
+    );
   });
 });

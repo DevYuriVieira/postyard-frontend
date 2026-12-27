@@ -1,7 +1,15 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
 import { ActiveWorker } from '@domain/models/worker.model';
 
 const HEARTBEAT_STALE_THRESHOLD_MS = 12_000;
+const HEARTBEAT_CLOCK_TICK_MS = 3_000;
 
 @Component({
   selector: 'py-worker-strip',
@@ -209,14 +217,25 @@ const HEARTBEAT_STALE_THRESHOLD_MS = 12_000;
   ],
 })
 export class WorkerStripComponent {
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly nowMs = signal(Date.now());
+
   readonly workers = input.required<readonly ActiveWorker[]>();
+  readonly clockNowMs = input<number | null>(null);
+
+  constructor() {
+    // Tick a local signal so Zoneless + OnPush re-evaluates staleness even when polling stalls.
+    const timer = setInterval(() => this.nowMs.set(Date.now()), HEARTBEAT_CLOCK_TICK_MS);
+    this.destroyRef.onDestroy(() => clearInterval(timer));
+  }
 
   isHeartbeatStale(lastBeatAt: string): boolean {
     const parsed = Date.parse(lastBeatAt);
     if (Number.isNaN(parsed)) {
       return false;
     }
-    return Date.now() - parsed > HEARTBEAT_STALE_THRESHOLD_MS;
+    const referenceNow = this.clockNowMs() ?? this.nowMs();
+    return referenceNow - parsed > HEARTBEAT_STALE_THRESHOLD_MS;
   }
 
   formatTime(iso: string): string {

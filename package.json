@@ -11,7 +11,10 @@
     "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.spec.json --noEmit",
     "test": "ng test",
     "test:run": "ng test --watch=false",
-    "test:coverage": "ng test --watch=false --coverage"
+    "test:coverage": "ng test --watch=false --coverage",
+    "test:e2e": "playwright test",
+    "test:e2e:a11y": "playwright test e2e/accessibility-security.spec.ts",
+    "test:all": "npm run typecheck && npm run test:coverage && npm run test:e2e"
   },
   "dependencies": {
     "@angular/common": "^22.1.2",
@@ -27,6 +30,8 @@
     "@angular/build": "^22.1.2",
     "@angular/cli": "^22.1.2",
     "@angular/compiler-cli": "^22.1.2",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.1.2",
     "@vitest/coverage-v8": "^5.1.2",
     "jsdom": "^28.0.0",

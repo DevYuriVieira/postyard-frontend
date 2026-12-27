@@ -37,9 +37,13 @@ const BATCH_DISPATCH_COUNT = 30;
               formControlName="recipient"
               placeholder="ops@postyard.dev"
               autocomplete="email"
+              [attr.aria-invalid]="showError('recipient')"
+              [attr.aria-describedby]="showError('recipient') ? 'py-recipient-error' : null"
             />
             @if (showError('recipient')) {
-              <span class="field-error">Enter a valid email address (max 255 characters).</span>
+              <span id="py-recipient-error" class="field-error">
+                Enter a valid email address (max 255 characters).
+              </span>
             }
           </div>
 
@@ -182,7 +186,6 @@ const BATCH_DISPATCH_COUNT = 30;
         color: var(--py-text-primary);
         font-family: var(--py-font-sans);
         font-size: 0.84rem;
-        outline: none;
         transition: border-color 140ms ease;
       }
 
@@ -221,7 +224,7 @@ const BATCH_DISPATCH_COUNT = 30;
 
       .field-error {
         font-size: 0.74rem;
-        color: var(--py-status-dlq);
+        color: #fca5a5;
       }
 
       .form-footer {

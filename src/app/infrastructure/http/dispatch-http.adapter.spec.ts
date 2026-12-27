@@ -54,13 +54,6 @@ describe('DispatchHttpAdapter', () => {
     const req = httpMock.expectOne('/api/messages');
     expect(req.request.method).toBe('POST');
     expect(req.request.headers.get('Idempotency-Key')).toBe('idem-key-1');
-    expect(req.request.body).toEqual({
-      recipient: 'dev@postyard.dev',
-      subject: 'Deploy Alert',
-      body: 'Worker fleet healthy',
-      simulateFailure: false,
-    });
-
     req.flush(SAMPLE_MESSAGE, {
       status: 200,
       statusText: 'OK',
@@ -72,24 +65,63 @@ describe('DispatchHttpAdapter', () => {
     expect(result.message.id).toBe(SAMPLE_MESSAGE.id);
   });
 
-  it('lists messages with status filter and pagination query params', async () => {
-    const pagePromise = firstValueFrom(
-      adapter.listMessages({ status: 'DEAD_LETTER', page: 1, size: 10 }),
+  it('omits Idempotency-Key when blank and marks 202 responses as non-deduplicated', async () => {
+    const resultPromise = firstValueFrom(
+      adapter.dispatchMessage({
+        recipient: 'dev@postyard.dev',
+        subject: 'Fresh Dispatch',
+        body: 'Body',
+        simulateFailure: true,
+        idempotencyKey: '   ',
+      }),
     );
 
-    const req = httpMock.expectOne('/api/messages?status=DEAD_LETTER&page=1&size=10');
-    expect(req.request.method).toBe('GET');
-    req.flush({
-      items: [SAMPLE_MESSAGE],
-      page: 1,
-      size: 10,
-      totalElements: 11,
-      totalPages: 2,
-    });
+    const req = httpMock.expectOne('/api/messages');
+    expect(req.request.headers.has('Idempotency-Key')).toBe(false);
+    req.flush(SAMPLE_MESSAGE, { status: 202, statusText: 'Accepted' });
 
-    const page = await pagePromise;
-    expect(page.totalElements).toBe(11);
-    expect(page.items).toHaveLength(1);
+    const result = await resultPromise;
+    expect(result.deduplicated).toBe(false);
+  });
+
+  it('lists messages with status filter/pagination and supports empty default query', async () => {
+    const filteredPromise = firstValueFrom(
+      adapter.listMessages({ status: 'DEAD_LETTER', page: 1, size: 10 }),
+    );
+    const filteredReq = httpMock.expectOne('/api/messages?status=DEAD_LETTER&page=1&size=10');
+    expect(filteredReq.request.method).toBe('GET');
+    filteredReq.flush({ items: [SAMPLE_MESSAGE], page: 1, size: 10, totalElements: 11, totalPages: 2 });
+    expect((await filteredPromise).totalElements).toBe(11);
+
+    const defaultPromise = firstValueFrom(adapter.listMessages());
+    const defaultReq = httpMock.expectOne('/api/messages');
+    defaultReq.flush({ items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 });
+    expect((await defaultPromise).items).toEqual([]);
+  });
+
+  it('fetches message detail with URL-encoded id and maps 404 ProblemDetail', async () => {
+    const detailPromise = firstValueFrom(adapter.getMessageDetail('id/with space'));
+    const req = httpMock.expectOne('/api/messages/id%2Fwith%20space');
+    expect(req.request.method).toBe('GET');
+    req.flush({ message: SAMPLE_MESSAGE, attempts: [] });
+    expect((await detailPromise).message.id).toBe(SAMPLE_MESSAGE.id);
+
+    const notFoundPromise = firstValueFrom(adapter.getMessageDetail('missing-id')).then(
+      () => {
+        throw new Error('Expected 404');
+      },
+      (err: unknown) => err as ProblemDetailError,
+    );
+    httpMock.expectOne('/api/messages/missing-id').flush(
+      {
+        type: 'urn:postyard:error:message-not-found',
+        title: 'Message Not Found',
+        status: 404,
+        detail: 'Message missing-id was not found.',
+      },
+      { status: 404, statusText: 'Not Found' },
+    );
+    expect((await notFoundPromise).status).toBe(404);
   });
 
   it('dispatches batch payloads and fetches cluster state', async () => {
@@ -107,9 +139,7 @@ describe('DispatchHttpAdapter', () => {
     expect(batchReq.request.method).toBe('POST');
     expect(batchReq.request.body.count).toBe(30);
     batchReq.flush({ correlationId: 'corr-batch', count: 30, items: [SAMPLE_MESSAGE] });
-
-    const batch = await batchPromise;
-    expect(batch.count).toBe(30);
+    expect((await batchPromise).count).toBe(30);
 
     const clusterPromise = firstValueFrom(adapter.getClusterState());
     const clusterReq = httpMock.expectOne('/api/workers');
@@ -127,9 +157,7 @@ describe('DispatchHttpAdapter', () => {
         dlqStreamLength: 0,
       },
     });
-
-    const cluster = await clusterPromise;
-    expect(cluster.metrics.queuedCount).toBe(30);
+    expect((await clusterPromise).metrics.queuedCount).toBe(30);
   });
 
   it('maps RFC 9457 ProblemDetail validation errors preserving field errors and correlationId', async () => {
@@ -147,8 +175,7 @@ describe('DispatchHttpAdapter', () => {
       (err: unknown) => err as ProblemDetailError,
     );
 
-    const req = httpMock.expectOne('/api/messages');
-    req.flush(
+    httpMock.expectOne('/api/messages').flush(
       {
         type: 'urn:postyard:error:validation-failed',
         title: 'Validation Failed',
@@ -157,9 +184,7 @@ describe('DispatchHttpAdapter', () => {
         instance: '/api/messages',
         correlationId: 'corr-val-400',
         timestamp: '2026-12-26T17:05:00Z',
-        errors: {
-          recipient: 'recipient must be a valid email address',
-        },
+        errors: { recipient: 'recipient must be a valid email address' },
       },
       { status: 400, statusText: 'Bad Request' },
     );

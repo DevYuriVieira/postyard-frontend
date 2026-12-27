@@ -24,7 +24,7 @@ const DLQ_MESSAGE: Message = {
 const SENT_MESSAGE: Message = {
   ...DLQ_MESSAGE,
   id: 'msg-sent-01',
-  correlationId: 'corr-sent-11223344',
+  correlationId: 'short-corr',
   simulateFailure: false,
   status: 'SENT',
   attemptCount: 1,
@@ -39,7 +39,7 @@ describe('MessageTableComponent', () => {
     }).compileComponents();
   });
 
-  it('renders trace badges and shows Replay DLQ only for DEAD_LETTER rows', () => {
+  it('renders trace badges, scope=col headers, SIM FAIL badge, and Replay DLQ only on DEAD_LETTER', () => {
     const fixture = TestBed.createComponent(MessageTableComponent);
     fixture.componentRef.setInput('messages', [DLQ_MESSAGE, SENT_MESSAGE]);
 
@@ -49,6 +49,9 @@ describe('MessageTableComponent', () => {
 
     const element = fixture.nativeElement as HTMLElement;
     expect(element.textContent).toContain('corr-trace-9...');
+    expect(element.textContent).toContain('short-corr');
+    expect(element.querySelectorAll('th[scope="col"]')).toHaveLength(6);
+    expect(element.querySelectorAll('.sim-badge')).toHaveLength(1);
 
     const replayButtons = element.querySelectorAll<HTMLButtonElement>('.btn-replay');
     expect(replayButtons).toHaveLength(1);
@@ -57,9 +60,10 @@ describe('MessageTableComponent', () => {
     expect(replayed).toEqual(['msg-dlq-01']);
   });
 
-  it('emits status filter changes when clicking status tabs', () => {
+  it('emits status filter changes and sets aria-selected on active tab', () => {
     const fixture = TestBed.createComponent(MessageTableComponent);
     fixture.componentRef.setInput('messages', [DLQ_MESSAGE]);
+    fixture.componentRef.setInput('activeFilter', 'DEAD_LETTER');
 
     const filters: Array<MessageStatus | null> = [];
     fixture.componentInstance.filterChange.subscribe((status) => filters.push(status));
@@ -69,9 +73,91 @@ describe('MessageTableComponent', () => {
       '.filter-tab',
     );
     const deadLetterTab = Array.from(tabs).find((tab) => tab.textContent?.trim() === 'DEAD LETTER');
-    deadLetterTab?.click();
+    expect(deadLetterTab?.getAttribute('aria-selected')).toBe('true');
 
+    deadLetterTab?.click();
     expect(filters).toEqual(['DEAD_LETTER']);
+  });
+
+  it('toggles audit selection emitting selectMessage then clearSelection', () => {
+    const fixture = TestBed.createComponent(MessageTableComponent);
+    fixture.componentRef.setInput('messages', [DLQ_MESSAGE]);
+
+    const selected: string[] = [];
+    let cleared = 0;
+    fixture.componentInstance.selectMessage.subscribe((id) => selected.push(id));
+    fixture.componentInstance.clearSelection.subscribe(() => {
+      cleared += 1;
+    });
+    fixture.detectChanges();
+
+    const auditButton = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+      '.btn-audit',
+    );
+    auditButton?.click();
+    expect(selected).toEqual(['msg-dlq-01']);
+
+    const detail: MessageDetail = { message: DLQ_MESSAGE, attempts: [] };
+    fixture.componentRef.setInput('selectedDetail', detail);
+    fixture.detectChanges();
+
+    expect(auditButton?.getAttribute('aria-expanded')).toBe('true');
+    auditButton?.click();
+    expect(cleared).toBe(1);
+  });
+
+  it('disables Replay DLQ with Replaying label when replayingMessageId matches row', () => {
+    const fixture = TestBed.createComponent(MessageTableComponent);
+    fixture.componentRef.setInput('messages', [DLQ_MESSAGE]);
+    fixture.componentRef.setInput('replayingMessageId', 'msg-dlq-01');
+    fixture.detectChanges();
+
+    const replayBtn = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+      '.btn-replay',
+    );
+    expect(replayBtn?.disabled).toBe(true);
+    expect(replayBtn?.textContent?.trim()).toBe('Replaying...');
+  });
+
+  it('emits pagination events and enforces Previous/Next boundary disabling', () => {
+    const fixture = TestBed.createComponent(MessageTableComponent);
+    fixture.componentRef.setInput('messages', [SENT_MESSAGE]);
+    fixture.componentRef.setInput('page', 0);
+    fixture.componentRef.setInput('totalPages', 2);
+    fixture.componentRef.setInput('totalElements', 25);
+
+    const pages: number[] = [];
+    fixture.componentInstance.pageChange.subscribe((next) => pages.push(next));
+    fixture.detectChanges();
+
+    const buttons = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>(
+      '.btn-pager',
+    );
+    expect(buttons[0].disabled).toBe(true);
+    expect(buttons[1].disabled).toBe(false);
+    buttons[1].click();
+    expect(pages).toEqual([1]);
+
+    fixture.componentRef.setInput('page', 1);
+    fixture.detectChanges();
+    expect(buttons[0].disabled).toBe(false);
+    expect(buttons[1].disabled).toBe(true);
+    buttons[0].click();
+    expect(pages).toEqual([1, 0]);
+  });
+
+  it('renders loading copy when empty and loading, and empty guidance otherwise', () => {
+    const fixture = TestBed.createComponent(MessageTableComponent);
+    fixture.componentRef.setInput('messages', []);
+    fixture.componentRef.setInput('isLoading', true);
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Loading messages...');
+
+    fixture.componentRef.setInput('isLoading', false);
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+      'No messages match the current filter',
+    );
   });
 
   it('renders expandable delivery attempt audit log for the selected message', () => {

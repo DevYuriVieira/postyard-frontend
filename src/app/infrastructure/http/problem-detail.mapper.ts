@@ -72,7 +72,11 @@ function defaultDetailForStatus(status: number, statusText: string): string {
   if (status === 429) {
     return 'Too many requests at the Nginx edge proxy. Wait briefly and retry.';
   }
-  return statusText || `Request failed with HTTP status ${status}.`;
+  const normalized = statusText.trim();
+  if (normalized.length > 0 && normalized !== 'Unknown Error') {
+    return normalized;
+  }
+  return `Request failed with HTTP status ${status}.`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

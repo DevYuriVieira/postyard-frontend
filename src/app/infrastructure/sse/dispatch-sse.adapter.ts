@@ -25,6 +25,7 @@ export interface SseReconnectConfig {
   readonly endpoint: string;
   readonly baseDelayMs: number;
   readonly maxDelayMs: number;
+  readonly random?: () => number;
 }
 
 export const SSE_RECONNECT_CONFIG = new InjectionToken<SseReconnectConfig>('SSE_RECONNECT_CONFIG', {
@@ -35,6 +36,19 @@ export const SSE_RECONNECT_CONFIG = new InjectionToken<SseReconnectConfig>('SSE_
     maxDelayMs: 15000,
   }),
 });
+
+export function computeJitteredBackoffMs(
+  attempt: number,
+  baseDelayMs: number,
+  maxDelayMs: number,
+  randomFn: () => number = Math.random,
+): number {
+  const ceiling = Math.min(maxDelayMs, baseDelayMs * Math.pow(2, attempt));
+  const half = ceiling / 2;
+  const clampedRandom = Math.min(1, Math.max(0, randomFn()));
+  // Equal jitter bounds reconnects in [ceiling/2, ceiling] to avoid synchronized reconnect storms.
+  return Math.round(half + clampedRandom * half);
+}
 
 @Injectable({ providedIn: 'root' })
 export class DispatchSseAdapter extends DispatchStreamPort {
@@ -70,9 +84,11 @@ export class DispatchSseAdapter extends DispatchStreamPort {
         closeSource();
         subscriber.next({ kind: 'STATE_CHANGE', state: 'RECONNECTING' });
 
-        const delayMs = Math.min(
+        const delayMs = computeJitteredBackoffMs(
+          reconnectAttempt,
+          this.config.baseDelayMs,
           this.config.maxDelayMs,
-          this.config.baseDelayMs * Math.pow(2, reconnectAttempt),
+          this.config.random,
         );
         reconnectAttempt += 1;
 

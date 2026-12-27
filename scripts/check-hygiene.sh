@@ -11,12 +11,12 @@ while IFS= read -r -d '' file; do
     VIOLATIONS=$((VIOLATIONS + 1))
   fi
 done < <(
-  find src nginx scripts .github -type f \
+  find src e2e nginx scripts .github -type f \
     \( -name '*.ts' -o -name '*.html' -o -name '*.conf' -o -name '*.yaml' -o -name '*.yml' -o -name '*.sh' \) \
     -print0
 )
 
-for root_file in Dockerfile compose.yaml; do
+for root_file in Dockerfile compose.yaml playwright.config.ts; do
   if [[ -f "$root_file" ]]; then
     lines=$(wc -l < "$root_file")
     if (( lines > MAX_LINES )); then
@@ -34,7 +34,7 @@ while IFS= read -r -d '' forbidden; do
   VIOLATIONS=$((VIOLATIONS + 1))
 done < <(
   find . \
-    \( -path './node_modules' -o -path './dist' -o -path './.angular' -o -path './coverage' -o -path './.git' \) -prune \
+    \( -path './node_modules' -o -path './dist' -o -path './.angular' -o -path './coverage' -o -path './playwright-report' -o -path './test-results' -o -path './.git' \) -prune \
     -o -type f \( -name '*.html' -o -name '*.css' -o -name '*.scss' -o -name '*.sass' -o -name '*.less' -o -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) \
     -print0
 )
