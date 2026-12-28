@@ -11,7 +11,7 @@
 src/app/
   app.ts                                  # Root standalone component (inline template + WCAG AA theme tokens)
   app.config.ts                           # Zoneless + HttpClient(fetch) + DI bindings for ports -> adapters
-  app.routes.ts                           # Lazy-loaded ConsolePage root route
+  app.routes.ts                           # Eager ConsolePage root route with wildcard fallback
   domain/
     models/
       message.model.ts                    # Message, DeliveryAttempt, MessageStatus, ProblemDetailError, monotonic guard
@@ -33,7 +33,7 @@ src/app/
     console/
       console-page.ts                     # Main dashboard orchestrator (SSE badge, RFC 9457 alerts, widgets)
       components/
-        compose-form.ts                   # Reactive Form: single email, Idempotency-Key, simulateFailure + Batch 30
+        compose-form.ts                   # Reactive Form: single email, Idempotency-Key, simulateFailure + 1..100 batch
         worker-strip.ts                   # Live cards of scaled delivery-worker containers + zoneless stale clock
         queue-metrics.ts                  # KPI bar: Pending, Retrying, Sent, Dead-Letter + dynamic Mailpit link
         status-filter-tabs.ts             # WAI-ARIA 1.2 roving-tabindex status filter tablist (Arrow/Home/End keys)

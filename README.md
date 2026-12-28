@@ -11,7 +11,7 @@ Companion back-end repository: **[postyard-backend](https://github.com/DevYuriVi
 ## Engineering Standards
 
 - **100% English:** Code, UI copy, routes, tests, documentation, and commits.
-- **100% TypeScript Single-File Components:** Every Angular 22 component uses inline `template` and inline `styles` inside `.ts` files — **zero** separate `.html`, `.css`, `.scss`, or `.js` files for components, styles, or tooling scripts.
+- **100% TypeScript Single-File Components:** Every Angular 22 component uses inline `template` and inline `styles` inside `.ts` files, with **zero** separate `.html`, `.css`, `.scss`, or `.js` files for components, styles, or tooling scripts.
 - **Enforced Clean Architecture:** Strict separation across `domain`, `application`, `infrastructure`, and `presentation`, verified in CI by `scripts/check-hygiene.sh`.
 - **File Size Limit:** Maximum **500 lines of code per file** (enforced in CI across `src/`, `e2e/`, `nginx/`, `scripts/`, `.github/`, and root configs).
 - **Minimal Comments:** Self-documenting code; comments allowed only for critical non-obvious invariants.
