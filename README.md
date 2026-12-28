@@ -63,7 +63,7 @@ Companion back-end repository: **[postyard-backend](https://github.com/DevYuriVi
 ## Table of Contents
 
 <details open>
-<summary><b>Click to expand / collapse full table of contents (24 sections)</b></summary>
+<summary><b>Click to expand / collapse full table of contents (27 sections)</b></summary>
 
 ### Part I: Vision, Modernization, Architecture & Domain
 - [1. Overview & Engineering Standards](#en-1-overview)
@@ -96,6 +96,9 @@ Companion back-end repository: **[postyard-backend](https://github.com/DevYuriVi
 - [22. Technical Appendix C: Hardened Edge Blueprint (Dockerfile, Nginx & Compose)](#en-22-appendix-c)
 - [23. Technical Appendix D: Hygiene Gate (check-hygiene.sh) & Live E2E Script (verify-e2e.sh)](#en-23-appendix-d)
 - [24. Technical Appendix E: Quality Gate Summary, Documentation, Roadmap & Author](#en-24-appendix-e)
+- [25. Technical Appendix F: Store, SSE Adapter & Error Mapper Source Excerpts](#en-25-appendix-f)
+- [26. Technical Appendix G: CI Workflow, Coverage Gate & Playwright Runner Blueprint](#en-26-appendix-g)
+- [27. Technical Appendix H: Production Checklist & Responsive Verification Matrix](#en-27-appendix-h)
 
 </details>
 
@@ -872,6 +875,213 @@ server {
 **GitHub:** [https://github.com/DevYuriVieira](https://github.com/DevYuriVieira)
 
 ---
+
+<a id="en-25-appendix-f"></a>
+## 25. Technical Appendix F: Store, SSE Adapter & Error Mapper Source Excerpts
+
+### 25.1 Persistent `switchMap` Query Pipelines ([`dispatch.store.ts`](src/app/application/store/dispatch.store.ts))
+
+Query pipelines live in `pipelineSubscriptions` and survive `disconnect()`, so filter and page changes keep cancelling superseded HTTP calls:
+
+```ts
+this.pipelineSubscriptions.add(
+  this.messageLoad$
+    .pipe(
+      switchMap(({ page, showLoading }) => {
+        if (showLoading) {
+          this.isLoadingState.set(true);
+        }
+        return this.gateway
+          .listMessages({ status: this.statusFilterState(), page, size: this.pageSizeState() })
+          .pipe(
+            finalize(() => {
+              if (showLoading) {
+                this.isLoadingState.set(false);
+              }
+            }),
+            catchError((error: unknown) => {
+              this.recordError(error, 'Failed to load messages.');
+              return EMPTY;
+            }),
+          );
+      }),
+    )
+    .subscribe((response) => {
+      this.messagesState.set(response.items);
+      this.pageState.set(response.page);
+      this.totalElementsState.set(response.totalElements);
+      this.totalPagesState.set(response.totalPages);
+    }),
+);
+```
+
+### 25.2 Monotonic Merge of SSE Events
+
+Events that would regress a delivered message are ignored before any signal is written:
+
+```ts
+private mergeEventIntoMessage(current: Message, event: DispatchEvent): Message {
+  if (!canTransitionMonotonically(current.status, event.status, current.attemptCount, event.attemptCount)) {
+    return current;
+  }
+  return {
+    ...current,
+    status: event.status,
+    workerId: event.workerId ?? current.workerId,
+    attemptCount: event.attemptCount,
+    lastError: event.lastError,
+    updatedAt: event.timestamp,
+    sentAt: event.status === 'SENT' ? event.timestamp : current.sentAt,
+  };
+}
+```
+
+### 25.3 Named-Event SSE Subscription with Equal-Jitter Reconnect ([`dispatch-sse.adapter.ts`](src/app/infrastructure/sse/dispatch-sse.adapter.ts))
+
+```ts
+export function computeJitteredBackoffMs(
+  attempt: number,
+  baseDelayMs: number,
+  maxDelayMs: number,
+  randomFn: () => number = Math.random,
+): number {
+  const ceiling = Math.min(maxDelayMs, baseDelayMs * Math.pow(2, attempt));
+  const half = ceiling / 2;
+  const clampedRandom = Math.min(1, Math.max(0, randomFn()));
+  return Math.round(half + clampedRandom * half);
+}
+
+// dispatch-api emits named SSE events, which do not trigger default onmessage.
+for (const eventType of DISPATCH_EVENT_TYPES) {
+  current.addEventListener(eventType, (event) => {
+    const parsed = parseDispatchEvent(event.data);
+    if (parsed) {
+      subscriber.next({ kind: 'DISPATCH_EVENT', event: parsed });
+    }
+  });
+}
+```
+
+### 25.4 RFC 9457 Normalization ([`problem-detail.mapper.ts`](src/app/infrastructure/http/problem-detail.mapper.ts))
+
+```ts
+return {
+  type: readString(payload?.type) ?? 'about:blank',
+  title: readString(payload?.title) ?? defaultTitleForStatus(error.status),
+  status: typeof payload?.status === 'number' ? payload.status : error.status,
+  detail: readString(payload?.detail) ?? defaultDetailForStatus(error.status, error.statusText),
+  correlationId: readString(payload?.correlationId) ?? headerCorrelationId,
+  currentStatus: readMessageStatus(payload?.currentStatus),
+  idempotencyKey: readString(payload?.idempotencyKey),
+  errors: readFieldErrors(payload?.errors),
+  // type, instance and timestamp omitted for brevity
+};
+```
+
+| Failure Class | Mapped Title | Notes |
+|---|---|---|
+| `error.status === 0` | `Service Unavailable` | Network or CORS failure, `X-Correlation-ID` header used as trace fallback |
+| `429` | `Rate Limit Exceeded` | Nginx `limit_req_zone`, no JSON body expected |
+| `502`, `503`, `504` | `Gateway Unavailable` | Upstream failure, raw HTML error page never shown |
+| Any other status | `HTTP <status>` | Used only when the body carries no RFC 9457 `title` |
+
+---
+
+<a id="en-26-appendix-g"></a>
+## 26. Technical Appendix G: CI Workflow, Coverage Gate & Playwright Runner Blueprint
+
+### 26.1 Enforced Coverage Thresholds ([`angular.json`](angular.json))
+
+```json
+"test": {
+  "builder": "@angular/build:unit-test",
+  "options": {
+    "coverageThresholds": {
+      "statements": 90,
+      "branches": 85,
+      "functions": 80,
+      "lines": 90
+    }
+  }
+}
+```
+
+### 26.2 Hardened Container Verification Job ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))
+
+The `container-security` job runs the real image on a user-defined bridge, read-only, with every capability dropped, and points Playwright at it:
+
+```yaml
+- name: Build hardened non-root Alpine 3.24 Nginx image
+  run: docker build -t postyard-frontend:ci .
+- name: Run hardened container on user bridge and execute Playwright
+  run: |
+    docker network create postyard_ci_net
+    docker run -d --name postyard-frontend-ci \
+      --network postyard_ci_net \
+      --add-host=dispatch-api:127.0.0.1 \
+      --read-only \
+      --tmpfs /tmp:mode=1777 \
+      --tmpfs /var/cache/nginx:uid=1001,gid=1001,mode=0755 \
+      --cap-drop=ALL \
+      --security-opt=no-new-privileges:true \
+      -p 18088:8080 \
+      postyard-frontend:ci
+    PLAYWRIGHT_BASE_URL=http://127.0.0.1:18088 \
+    PLAYWRIGHT_CHECK_EDGE_HEADERS=true \
+    npx playwright test e2e/acceptance.spec.ts e2e/accessibility-security.spec.ts
+- name: Scan OCI image with Trivy
+  uses: aquasecurity/trivy-action@<pinned-sha>
+  with:
+    image-ref: postyard-frontend:ci
+    exit-code: 1
+    ignore-unfixed: true
+    severity: CRITICAL,HIGH
+```
+
+### 26.3 Playwright Runner ([`playwright.config.ts`](playwright.config.ts))
+
+```ts
+const externalBaseUrl = process.env['PLAYWRIGHT_BASE_URL'];
+const baseURL = externalBaseUrl || 'http://127.0.0.1:4200';
+
+export default defineConfig({
+  testDir: './e2e',
+  workers: 1,
+  retries: process.env['CI'] ? 1 : 0,
+  use: { baseURL, trace: 'on-first-retry', screenshot: 'only-on-failure' },
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  webServer: externalBaseUrl
+    ? undefined
+    : { command: 'npm run start -- --host 127.0.0.1 --port 4200', url: 'http://127.0.0.1:4200', reuseExistingServer: !process.env['CI'] },
+});
+```
+
+---
+
+<a id="en-27-appendix-h"></a>
+## 27. Technical Appendix H: Production Checklist & Responsive Verification Matrix
+
+| Verification Item | Command / Artifact | Verified Status |
+|---|---|---|
+| **Hygiene & Architecture Gate** | `bash scripts/check-hygiene.sh` | **PASS** (`<= 500` LOC, `0` split files, layer boundaries) |
+| **TypeScript Strict Compilation** | `npm run typecheck` | **PASS** (`0` errors) |
+| **Unit & Component Suite** | `npm run test:coverage` | **PASS** (`14/14` suites, `67/67` tests, `96.74%` statements) |
+| **Production Bundle** | `npm run build` | **PASS** (`368.33 kB` raw, `92.66 kB` transfer, `0` warnings) |
+| **Hardened Container UAT & WCAG** | Playwright against the read-only Alpine image | **PASS** (`10/10`, `0` WCAG 2.1 AA violations in Light and Dark) |
+| **Live Stack Integration** | `scripts/verify-e2e.sh` + `e2e/live-stack.spec.ts` | Run against `postyard-backend --scale delivery-worker=3` + Mailpit before PR #4 |
+| **Image Vulnerability Scan** | Trivy `CRITICAL,HIGH` | **PASS** (`0` findings on the Alpine 3.24 image) |
+
+### Horizontal Overflow Verification (Chromium, Night Mode, populated ledger)
+
+| Viewport | Horizontal Overflow | Notes |
+|---|:---:|---|
+| `1440 x 900` Desktop | **0 px** | Composer and workers share one row |
+| `768 x 1024` Tablet | **0 px** | Single-column workspace grid |
+| `390 x 844` Mobile | **0 px** | Ledger scrolls inside `.table-scroll`, page does not |
+
+> The ledger table keeps its natural width and scrolls horizontally inside its own container on narrow screens, so the page itself never overflows.
+
+---
 ---
 
 <a name="-português"></a>
@@ -900,7 +1110,7 @@ server {
 ## Sumário
 
 <details open>
-<summary><b>Clique para expandir / recolher o sumário completo (19 seções)</b></summary>
+<summary><b>Clique para expandir / recolher o sumário completo (25 seções)</b></summary>
 
 1. [Visão Geral e Padrões de Engenharia](#pt-1-visao-geral)
 2. [Origem e Referência de Modernização (Cod3r 2017 -> Postyard 2026)](#pt-2-modernizacao)
@@ -921,6 +1131,12 @@ server {
 17. [Decisões Arquiteturais e Escopo Deliberado](#pt-17-decisoes)
 18. [Runbooks Operacionais de SRE e Troubleshooting](#pt-18-runbooks)
 19. [Resumo do Quality Gate, Roadmap e Autor](#pt-19-resumo-autor)
+20. [Apêndice Técnico A: Catálogo Completo das 14 Suítes Vitest e 3 Specs Playwright](#pt-20-apendice-a)
+21. [Apêndice Técnico B: Tokens do Design System, Matriz WAI-ARIA e Orçamentos](#pt-21-apendice-b)
+22. [Apêndice Técnico C: Blueprint da Borda Hardened (Dockerfile, Nginx e Compose)](#pt-22-apendice-c)
+23. [Apêndice Técnico D: Trechos do Código da Store, SSE e Mapper de Erros](#pt-23-apendice-d)
+24. [Apêndice Técnico E: Workflow de CI, Gate de Cobertura e Runner Playwright](#pt-24-apendice-e)
+25. [Apêndice Técnico F: Checklist de Produção e Matriz de Verificação Responsiva](#pt-25-apendice-f)
 
 </details>
 
@@ -972,7 +1188,40 @@ Inspirado no **Capítulo 6 (Envio Assíncrono de E-mails Multi-Container com Ngi
 <a id="pt-4-arquitetura"></a>
 ## 4. Arquitetura de Sistema, Borda Nginx e Tempo Real
 
-O navegador consome a SPA Angular 22 e todas as rotas `/api/*` e `/api/events` através de um único entrypoint no proxy reverso Nginx (`:8088 -> :8080`), eliminando CORS em ambiente containerizado e isolando a `dispatch-api` dentro da rede `postyard_edge_net`. Consulte o diagrama Mermaid completo na [Seção 4 em inglês](#en-4-system-architecture).
+O navegador consome a SPA Angular 22 e todas as rotas `/api/*` e `/api/events` através de um único entrypoint no proxy reverso Nginx (`:8088 -> :8080`), eliminando CORS em ambiente containerizado e isolando a `dispatch-api` dentro da rede `postyard_edge_net`.
+
+```mermaid
+flowchart LR
+  subgraph Client ["Navegador (SPA Angular 22 Zoneless)"]
+    Shell["App Shell\n(Tokens Light/Dark + RouterOutlet)"]
+    Page["ConsolePage\n(Strip de Telemetria + Alertas + Workspace)"]
+    Widgets["SFCs Apresentacionais\n(QueueMetrics, ComposeForm, WorkerStrip, Ledger)"]
+    Store["DispatchStore\n(Signals + switchMap + Debounce SSE 150ms)"]
+    Http["DispatchHttpAdapter\n(HttpClient fetch + Mapper RFC 9457)"]
+    Sse["DispatchSseAdapter\n(EventSource nomeado + Backoff Equal-Jitter)"]
+    Shell --> Page --> Widgets
+    Page --> Store
+    Store --> Http
+    Store --> Sse
+  end
+
+  subgraph Edge ["Proxy Nginx Hardened (:8088 -> :8080, UID 1001)"]
+    Static["Assets Estaticos\n(CSP + Permissions-Policy + immutable / no-cache)"]
+    ApiProxy["/api/*\n(20r/s burst 40, limite 128k, DNS 127.0.0.11)"]
+    SseProxy["/api/events\n(proxy_buffering off, HTTP/1.1, 3600s)"]
+  end
+
+  subgraph Backend ["postyard-backend (postyard_edge_net)"]
+    API["dispatch-api:8080\n(Java 21, Spring Boot 4.2.1, Outbox)"]
+    Workers["delivery-worker (x3)\n(Redis 7 Streams + SMTP Mailpit)"]
+    Mailpit["Mailpit Inbox UI (:8025)"]
+  end
+
+  Shell -->|"GET / e JS com hash"| Static
+  Http -->|"/api/messages, /batch, /replay, /workers"| ApiProxy --> API
+  Sse -->|"GET /api/events"| SseProxy --> API
+  API <--> Workers --> Mailpit
+```
 
 ---
 
@@ -996,6 +1245,18 @@ Como os workers entregam em semântica *at-least-once* com `XAUTOCLAIM` no Redis
 - **`DEAD_LETTER -> QUEUED`** é permitido exclusivamente no fluxo explícito de replay;
 - Eventos atrasados com `attemptCount` menor que o estado atual são descartados.
 
+```mermaid
+stateDiagram-v2
+    [*] --> QUEUED : POST /api/messages ou /batch
+    QUEUED --> PROCESSING : Worker consome o job do stream
+    PROCESSING --> SENT : SMTP 250 OK (Terminal, sem regressao)
+    PROCESSING --> RETRY_SCHEDULED : Falha transitoria (tentativa < maxAttempts)
+    RETRY_SCHEDULED --> QUEUED : Promotor move job vencido do ZSET
+    PROCESSING --> DEAD_LETTER : Retries esgotados (tentativa >= maxAttempts)
+    DEAD_LETTER --> QUEUED : Operador aciona Replay DLQ (POST /replay)
+    SENT --> [*]
+```
+
 ---
 
 <a id="pt-7-concorrencia"></a>
@@ -1012,6 +1273,35 @@ Como os workers entregam em semântica *at-least-once* com `XAUTOCLAIM` no Redis
 ## 8. Ciclo de Vida SSE e Reconexão com Backoff Equal-Jitter
 
 [`DispatchSseAdapter`](src/app/infrastructure/sse/dispatch-sse.adapter.ts) escuta todos os eventos nomeados da `dispatch-api` (`CONNECTED`, `HEARTBEAT` e os 6 `MESSAGE_*`), ignora payloads malformados com segurança e aplica **backoff exponencial com Equal-Jitter** (`1 s` até `15 s`, sempre dentro de `[ceiling/2, ceiling]`) para evitar tempestades sincronizadas de reconexão entre múltiplas abas abertas, resetando o contador no primeiro `CONNECTED` ou `HEARTBEAT`.
+
+$$\text{delay}(n) = \text{round}\!\left(\frac{C_n}{2} + u \cdot \frac{C_n}{2}\right), \quad C_n = \min\!\left(\text{maxDelayMs},\; \text{baseDelayMs} \cdot 2^{n}\right), \quad u \in [0, 1]$$
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Page as ConsolePage
+  participant Store as DispatchStore
+  participant SSE as DispatchSseAdapter
+  participant Nginx as Nginx (/api/events)
+  participant API as dispatch-api
+
+  Page->>Store: initialize()
+  Store->>SSE: connect()
+  SSE->>Nginx: GET /api/events (EventSource)
+  Nginx->>API: Proxy HTTP/1.1 sem buffer + X-Correlation-ID
+  API-->>SSE: event: CONNECTED { timestamp }
+  SSE-->>Store: pacote CONNECTED (tentativa = 0)
+  API-->>SSE: event: MESSAGE_SENT { messageId, status, attemptCount, workerId }
+  SSE-->>Store: pacote DISPATCH_EVENT
+  Store->>Store: canTransitionMonotonically(atual, proximo, tentativas)
+  Store->>Store: debounceTime(150ms) e sync de cluster + lista filtrada
+  alt Stream cai ou dispatch-api reinicia
+    Nginx--xSSE: onerror
+    SSE-->>Store: STATE_CHANGE (RECONNECTING)
+    SSE->>SSE: computeJitteredBackoffMs() em [ceiling/2, ceiling]
+    SSE->>Nginx: Reconecta, Nginx re-resolve dispatch-api via 127.0.0.11
+  end
+```
 
 ---
 
@@ -1034,7 +1324,20 @@ O console adota uma **paleta monocromática estrita** em **Light Mode** (`#fafaf
 <a id="pt-11-falhas"></a>
 ## 11. Matriz de Cenários de Falha e Resiliência no Cliente
 
-Os 12 cenários cobertos (reinício da `dispatch-api` com re-resolução DNS, backend offline, timeout transitório de polling, queda de SSE, eventos fora de ordem após `SENT`, Nginx `429`, `Idempotency-Key` repetida com payload igual `200` ou alterado `422`, replay inválido `409`, lote fora de `1..100`, `localStorage` bloqueado e aba em segundo plano) estão detalhados na [Seção 11 em inglês](#en-11-failure-matrix).
+| # | Cenário de Falha | Comportamento Esperado | Garantia do Postyard Frontend |
+|---|---|---|---|
+| **1** | **Container `dispatch-api` reinicia** | Sem `502` permanente por IP em cache | `resolver 127.0.0.11 valid=10s` + `resolver_timeout 2s` re-resolve o upstream dinamicamente |
+| **2** | **Backend offline ao carregar a página** | Console segue utilizável com status claro | `toProblemDetailError` exibe `Service Unavailable` e limpa sozinho no próximo heartbeat SSE ou sync de cluster |
+| **3** | **Erro transitório no polling do cluster** | Alerta de formulário/replay não pode sumir | Isolado no badge `Cluster telemetry degraded`, preservando `lastFeedback` |
+| **4** | **Queda de SSE / timeout ocioso do proxy** | Sem tempestade de reconexão nem `EventSource` vazado | Backoff exponencial equal-jitter (`1s..15s`) + `close()` determinístico no unsubscribe |
+| **5** | **Evento SSE fora de ordem após `SENT`** | Mensagem entregue nunca regride | `canTransitionMonotonically` rejeita saída de `SENT` ou `attemptCount` menor |
+| **6** | **Rate limit do Nginx (`429`)** | Feedback acionável com trace ID | Mapeado para `Rate Limit Exceeded` lendo o header `X-Correlation-ID` do Nginx |
+| **7** | **`Idempotency-Key` repetida (mesmo payload)** | Sem linha duplicada nem total inflado | Detecta `200 OK` + `X-Idempotency-Replayed: true`, exibe banner informativo e preserva `totalElements` |
+| **8** | **`Idempotency-Key` repetida (payload diferente)** | Explicar o conflito | Interpreta RFC 9457 `422` com `idempotencyKey`, `detail` e `correlationId` |
+| **9** | **Replay em linha fora da DLQ (`409`)** | Explicar transição inválida | Exibe `409 Invalid Replay State` preservando `currentStatus` e `correlationId` |
+| **10** | **Lote inválido (`0` ou `101`)** | Bloquear lote sem bloquear envio individual | `onDispatchSingle()` valida os campos individuais independentemente de `batchCount` |
+| **11** | **`localStorage` restrito (modo privado)** | App deve iniciar sem lançar exceção | `resolveInitialTheme` e `persistTheme` protegem o acesso com `try/catch` |
+| **12** | **Operador troca de aba** | Evitar tráfego em segundo plano | Pausa o polling de `5 s` e o relógio de `3 s` enquanto oculto; sincroniza ao voltar |
 
 ---
 
@@ -1066,7 +1369,26 @@ Os 12 cenários cobertos (reinício da `dispatch-api` com re-resolução DNS, ba
 <a id="pt-15-estrutura-stack"></a>
 ## 15. Estrutura do Repositório e Stack Tecnológica
 
-Angular `^22.1.2` (Zoneless + Signals + Standalone SFCs), TypeScript `~6.0.2` (`strict`), RxJS `~7.8.0`, Vitest `^5.1.2` + `@vitest/coverage-v8` + `jsdom`, Playwright `^1.66.1` + `@axe-core/playwright`, Alpine `3.24` + `nginx 1.30.9-r0` (`UID 1001`) e Docker Compose V2. Consulte a árvore completa na [Seção 16 em inglês](#en-16-structure-stack).
+Angular `^22.1.2` (Zoneless + Signals + Standalone SFCs), TypeScript `~6.0.2` (`strict`), RxJS `~7.8.0`, Vitest `^5.1.2` + `@vitest/coverage-v8` + `jsdom`, Playwright `^1.66.1` + `@axe-core/playwright`, Alpine `3.24` + `nginx 1.30.9-r0` (`UID 1001`) e Docker Compose V2.
+
+```text
+postyard-frontend/
+├── .github/workflows/ci.yml              # Hygiene, Vitest coverage, Playwright e Trivy com actions pinadas por SHA
+├── docs/                                 # ARCHITECTURE, IMPLEMENTATION_PLAN, ADR-004 e screenshots
+├── e2e/                                  # acceptance, accessibility-security e live-stack (Playwright)
+├── nginx/                                # nginx.conf, security-headers.conf e default.conf
+├── scripts/                              # check-hygiene.sh e verify-e2e.sh
+├── src/app/
+│   ├── app.ts / app.config.ts / app.routes.ts
+│   ├── domain/                           # models/ e utils/ (TypeScript puro)
+│   ├── application/                      # ports/ e store/ (Signal store)
+│   ├── infrastructure/                   # http/ (RFC 9457) e sse/ (EventSource com jitter)
+│   └── presentation/console/             # ConsolePage + 6 widgets SFC desacoplados
+├── Dockerfile                            # node:22-alpine -> alpine:3.24 + nginx 1.30
+├── compose.yaml                          # Container de borda atrelado a postyard_edge_net
+├── proxy.conf.json                       # Proxy de dev (/api e /api/events -> :8080)
+└── angular.json                          # Budgets de producao e thresholds de cobertura
+```
 
 ---
 
@@ -1128,3 +1450,286 @@ A tabela completa de variáveis de ambiente está na [Seção 17 em inglês](#en
 
 **Autor:** Yuri Vieira<br>
 **GitHub:** [https://github.com/DevYuriVieira](https://github.com/DevYuriVieira)
+
+
+---
+
+<a id="pt-20-apendice-a"></a>
+## 20. Apêndice Técnico A: Catálogo Completo das 14 Suítes Vitest e 3 Specs Playwright
+
+### 20.1 Catálogo das 14 Suítes Vitest (`67 / 67` Aprovados)
+
+| # | Arquivo de Spec (`src/...`) | Categoria | Testes | Invariantes Verificadas |
+|---:|---|---|---:|---|
+| 1 | `src/app/app.spec.ts` | Shell e Tema | 3 | Montagem do shell, texto do cabeçalho, toggle Light/Dark, `data-theme`, `aria-pressed`, restauração via `localStorage` |
+| 2 | `src/app/domain/models/message.model.spec.ts` | Domínio White-Box | 5 | Imutabilidade do terminal `SENT`, transições para frente, replay `DEAD_LETTER -> QUEUED`, rejeição de eventos fora de ordem |
+| 3 | `src/app/domain/utils/time-format.spec.ts` | Util de Domínio | 1 | Saída de relógio 24h via `Intl.DateTimeFormat` em cache e fallback `--:--:--` para data inválida |
+| 4 | `src/app/application/store/dispatch.store.spec.ts` | Concorrência da Store | 11 | Hidratação inicial, cancelamento `switchMap`, troca de detalhe, SSE monotônico, reabastecimento de aba filtrada, coalescência de `150 ms`, totais com idempotência, erros `409`, isolamento de polling degradado, pausa/retomada por visibilidade e liveness após `disconnect()` |
+| 5 | `src/app/infrastructure/http/dispatch-http.adapter.spec.ts` | Contrato HTTP | 7 | Header `Idempotency-Key` e `X-Idempotency-Replayed`, query params de status/página/tamanho, IDs com URL-encoding, mapeamento `404`/`400`/`429`, endpoints de lote e cluster |
+| 6 | `src/app/infrastructure/http/problem-detail.mapper.spec.ts` | Mapper White-Box | 6 | Erros não HTTP, `status: 0` offline, filtragem de `errors`, `currentStatus` (`409`), `idempotencyKey` (`422`), títulos de `429`/`502`/`503`/`504` |
+| 7 | `src/app/infrastructure/sse/dispatch-sse.adapter.spec.ts` | Resiliência SSE | 4 | Limites equal-jitter `[ceiling/2, ceiling]`, `CONNECTED`, `HEARTBEAT` e os 6 eventos nomeados, JSON malformado, reset do backoff e teardown no unsubscribe |
+| 8 | `src/app/presentation/console/console-page.spec.ts` | Integração de Página | 4 | Hidratação de KPIs/workers/SSE, banner `role="alert"` com dismiss, `role="status"` polido, badge de telemetria degradada |
+| 9 | `src/app/presentation/console/components/compose-form.spec.ts` | Formulário Black-Box | 8 | Payload com trim e `Idempotency-Key`, chave em branco vira `null`, validações de limite (`180`/`128`), gerar/limpar UUID, `aria-invalid`/`aria-describedby`, lote `1..100` e isolamento do envio individual, estados desabilitados |
+| 10 | `src/app/presentation/console/components/queue-metrics.spec.ts` | Widget Unit | 2 | Contagem pendente (`queued + processing`), classe de alerta DLQ, URL do Mailpit derivada do hostname |
+| 11 | `src/app/presentation/console/components/worker-strip.spec.ts` | Widget Zoneless | 4 | Hostnames e contagens, transição `HEALTHY -> STALE` no limite de `12 s`, timestamps inválidos, orientação de escala vazia |
+| 12 | `src/app/presentation/console/components/status-filter-tabs.spec.ts` | Widget A11y | 1 | `aria-selected`, roving `tabindex`, seleção por clique e teclas não navegacionais ignoradas |
+| 13 | `src/app/presentation/console/components/message-table.spec.ts` | Ledger Black-Box | 8 | Cabeçalhos `scope="col"`, `SIM FAIL`, botão de replay só na DLQ, abas por Arrow/Home/End, cópia de Trace ID com timer `Copied!`, toggle de auditoria, `Replaying...`, limites de paginação, estados de loading/vazio |
+| 14 | `src/app/presentation/console/components/attempt-audit-drawer.spec.ts` | Drawer Unit | 3 | Metadados da mensagem, `lastError`, tentativas com outcome e duração, estados de loading e espera |
+
+### 20.2 Suíte Playwright Chromium (`e2e/`)
+
+| Spec | Testes | Escopo |
+|---|---:|---|
+| [`e2e/acceptance.spec.ts`](e2e/acceptance.spec.ts) | 6 | UAT com mocks stateful: SSE + 3 workers + link Mailpit, deduplicação por `Idempotency-Key`, lote de 30, filtro `DEAD LETTER` + auditoria + replay, validação cliente + alerta RFC 9457, transição SSE sem reload |
+| [`e2e/accessibility-security.spec.ts`](e2e/accessibility-security.spec.ts) | 4 | Zero violações WCAG 2.1 AA no console padrão e com drawer + alerta em **Light e Night Mode**, navegação por `Tab`, headers de segurança/CSP/correlação/cache no Nginx |
+| [`e2e/live-stack.spec.ts`](e2e/live-stack.spec.ts) | 1 | Verificação ao vivo contra `postyard-backend` (`--scale delivery-worker=3`), `postyard-frontend` (`:8088`) e Mailpit (`:8025`) |
+
+---
+
+<a id="pt-21-apendice-b"></a>
+## 21. Apêndice Técnico B: Tokens do Design System, Matriz WAI-ARIA e Orçamentos
+
+### 21.1 Tokens Monocromáticos (`src/app/app.ts`)
+
+| Token | Light Mode | Night Mode | Uso |
+|---|---|---|---|
+| `--py-bg-canvas` | `#fafafa` | `#0a0a0a` | Fundo da página e inset da tabela |
+| `--py-bg-surface` | `#ffffff` | `#121212` | Cards, topbar, inputs e botões |
+| `--py-bg-subtle` | `#f5f5f5` | `#1a1a1a` | Trilho das abas, badges e chips de código |
+| `--py-border-subtle` | `#e5e5e5` | `#242424` | Bordas de card e linhas da tabela |
+| `--py-border-strong` | `#d4d4d4` | `#383838` | Bordas de controles interativos |
+| `--py-text-primary` | `#0a0a0a` | `#f5f5f5` | Títulos, valores e texto principal |
+| `--py-text-secondary` | `#525252` | `#b8b8b8` | Subtítulos, metadados e abas inativas |
+| `--py-text-muted` | `#666666` | `#9e9e9e` | Cabeçalhos de tabela e legendas |
+| `--py-ink-solid` / `--py-ink-fg` | `#0a0a0a` / `#ffffff` | `#f5f5f5` / `#0a0a0a` | CTA primário e marca |
+| `--py-signal-ok` | `#15803d` | `#4ade80` | Dot de ativo/enviado |
+| `--py-signal-warn` | `#a16207` | `#fbbf24` | Dot de retry, stale e reconexão |
+| `--py-signal-err` | `#b91c1c` | `#f87171` | `DEAD_LETTER`, tentativas falhas e `Replay DLQ` |
+
+### 21.2 Matriz de Teclado e Landmarks WAI-ARIA
+
+| Superfície | Papel ARIA / Atributos | Comportamento de Teclado |
+|---|---|---|
+| **Alternador de Tema** | `aria-pressed`, `aria-label` dinâmico | `Enter` / `Space` alterna Light e Night Mode |
+| **Banner de Feedback** | `role="alert"` + `aria-live="assertive"` (erro) ou `role="status"` + `aria-live="polite"` | Anunciado automaticamente; dispensável por botão focável |
+| **Abas de Status** | `role="tablist"`, `role="tab"`, `aria-selected`, roving `tabindex`, `aria-controls` | `ArrowRight` / `ArrowLeft` circulam; `Home` / `End` vão ao primeiro/último |
+| **Delivery Ledger** | `role="tabpanel"`, `aria-labelledby`, `<caption class="sr-only">`, `<th scope="col">` | `Audit Log` expõe `aria-expanded`; botão de Trace ID expõe o ID completo |
+| **Inputs do Compositor** | `<label for>` explícito, `aria-invalid`, `aria-describedby` | Erros de validação ligados programaticamente a cada campo |
+
+### 21.3 Orçamentos de Bundle e Cobertura (`angular.json`)
+
+| Gate | Limite Configurado | Valor Observado | Status |
+|---|---|---|:---:|
+| **Bundle inicial (aviso / erro)** | `380 kB` / `450 kB` | `368.33 kB` bruto (`92.66 kB` transferidos) | PASS |
+| **Estilo por componente** | `16 kB` aviso / `24 kB` erro | `0` avisos | PASS |
+| **Thresholds de cobertura Vitest** | `90%` stmts, `85%` branches, `80%` funcs, `90%` lines | `96.74%`, `92.28%`, `86.20%`, `97.05%` | PASS |
+
+---
+
+<a id="pt-22-apendice-c"></a>
+## 22. Apêndice Técnico C: Blueprint da Borda Hardened (`Dockerfile`, Nginx e Compose)
+
+### 22.1 [`Dockerfile`](Dockerfile) Multi-Stage
+
+```dockerfile
+FROM node:22-alpine AS builder
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY angular.json tsconfig.json tsconfig.app.json ./
+COPY public ./public
+COPY src ./src
+RUN npm run build
+
+FROM alpine:3.24
+RUN apk upgrade --no-cache \
+    && apk add --no-cache nginx \
+    && addgroup -g 1001 -S postyard \
+    && adduser -u 1001 -S -G postyard -H -s /sbin/nologin postyard \
+    && rm -f /etc/nginx/http.d/default.conf \
+    && mkdir -p /var/cache/nginx /usr/share/nginx/html \
+    && chown -R 1001:1001 /var/cache/nginx /usr/share/nginx/html
+
+COPY --chown=1001:1001 nginx/nginx.conf /etc/nginx/nginx.conf
+COPY --chown=1001:1001 nginx/security-headers.conf /etc/nginx/security-headers.conf
+COPY --chown=1001:1001 nginx/default.conf /etc/nginx/http.d/default.conf
+COPY --from=builder --chown=1001:1001 /app/dist/postyard-frontend/browser /usr/share/nginx/html
+
+USER 1001:1001
+EXPOSE 8080
+ENTRYPOINT ["nginx", "-g", "daemon off;"]
+```
+
+### 22.2 Headers de Segurança Canônicos ([`nginx/security-headers.conf`](nginx/security-headers.conf))
+
+```nginx
+add_header X-Content-Type-Options "nosniff" always;
+add_header X-Frame-Options "SAMEORIGIN" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; frame-ancestors 'self'; base-uri 'self'; object-src 'none'" always;
+add_header X-Correlation-ID $correlation_id always;
+```
+
+### 22.3 DNS Dinâmico, Rate Limit e SSE sem Buffer ([`nginx/default.conf`](nginx/default.conf))
+
+```nginx
+limit_req_zone $binary_remote_addr zone=postyard_api:10m rate=20r/s;
+
+server {
+    listen 8080;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    resolver_timeout 2s;
+
+    location = /api/events {
+        set $dispatch_upstream http://dispatch-api:8080;
+        proxy_pass $dispatch_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Connection '';
+        proxy_hide_header X-Correlation-ID;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
+
+    location /api/ {
+        limit_req zone=postyard_api burst=40 nodelay;
+        client_max_body_size 128k;
+        set $dispatch_upstream http://dispatch-api:8080;
+        proxy_pass $dispatch_upstream;
+        proxy_hide_header X-Correlation-ID;
+    }
+}
+```
+
+---
+
+<a id="pt-23-apendice-d"></a>
+## 23. Apêndice Técnico D: Trechos do Código da Store, SSE e Mapper de Erros
+
+### 23.1 Pipelines `switchMap` Persistentes ([`dispatch.store.ts`](src/app/application/store/dispatch.store.ts))
+
+Os pipelines de consulta ficam em `pipelineSubscriptions` e sobrevivem ao `disconnect()`, então mudanças de filtro e página continuam cancelando chamadas HTTP superadas:
+
+```ts
+this.pipelineSubscriptions.add(
+  this.messageLoad$
+    .pipe(
+      switchMap(({ page, showLoading }) => {
+        if (showLoading) {
+          this.isLoadingState.set(true);
+        }
+        return this.gateway
+          .listMessages({ status: this.statusFilterState(), page, size: this.pageSizeState() })
+          .pipe(
+            finalize(() => {
+              if (showLoading) {
+                this.isLoadingState.set(false);
+              }
+            }),
+            catchError((error: unknown) => {
+              this.recordError(error, 'Failed to load messages.');
+              return EMPTY;
+            }),
+          );
+      }),
+    )
+    .subscribe((response) => {
+      this.messagesState.set(response.items);
+      this.pageState.set(response.page);
+      this.totalElementsState.set(response.totalElements);
+      this.totalPagesState.set(response.totalPages);
+    }),
+);
+```
+
+### 23.2 Merge Monotônico de Eventos SSE
+
+Eventos que fariam uma mensagem entregue regredir são descartados antes de qualquer escrita em signal:
+
+```ts
+private mergeEventIntoMessage(current: Message, event: DispatchEvent): Message {
+  if (!canTransitionMonotonically(current.status, event.status, current.attemptCount, event.attemptCount)) {
+    return current;
+  }
+  return {
+    ...current,
+    status: event.status,
+    workerId: event.workerId ?? current.workerId,
+    attemptCount: event.attemptCount,
+    lastError: event.lastError,
+    updatedAt: event.timestamp,
+    sentAt: event.status === 'SENT' ? event.timestamp : current.sentAt,
+  };
+}
+```
+
+### 23.3 Normalização RFC 9457 ([`problem-detail.mapper.ts`](src/app/infrastructure/http/problem-detail.mapper.ts))
+
+| Classe de Falha | Título Mapeado | Observações |
+|---|---|---|
+| `error.status === 0` | `Service Unavailable` | Falha de rede ou CORS; header `X-Correlation-ID` usado como fallback de trace |
+| `429` | `Rate Limit Exceeded` | `limit_req_zone` do Nginx, sem corpo JSON esperado |
+| `502`, `503`, `504` | `Gateway Unavailable` | Falha de upstream; a página HTML crua nunca é exibida |
+| Demais status | `HTTP <status>` | Usado apenas quando o corpo não traz `title` RFC 9457 |
+
+---
+
+<a id="pt-24-apendice-e"></a>
+## 24. Apêndice Técnico E: Workflow de CI, Gate de Cobertura e Runner Playwright
+
+### 24.1 Thresholds de Cobertura Obrigatórios ([`angular.json`](angular.json))
+
+```json
+"coverageThresholds": {
+  "statements": 90,
+  "branches": 85,
+  "functions": 80,
+  "lines": 90
+}
+```
+
+### 24.2 Job de Verificação do Container Hardened ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))
+
+O job `container-security` executa a imagem real em uma bridge definida pelo usuário, somente leitura e sem nenhuma capability, e aponta o Playwright para ela:
+
+```yaml
+- name: Run hardened container on user bridge and execute Playwright
+  run: |
+    docker network create postyard_ci_net
+    docker run -d --name postyard-frontend-ci \
+      --network postyard_ci_net \
+      --add-host=dispatch-api:127.0.0.1 \
+      --read-only \
+      --tmpfs /tmp:mode=1777 \
+      --tmpfs /var/cache/nginx:uid=1001,gid=1001,mode=0755 \
+      --cap-drop=ALL \
+      --security-opt=no-new-privileges:true \
+      -p 18088:8080 \
+      postyard-frontend:ci
+    PLAYWRIGHT_BASE_URL=http://127.0.0.1:18088 \
+    PLAYWRIGHT_CHECK_EDGE_HEADERS=true \
+    npx playwright test e2e/acceptance.spec.ts e2e/accessibility-security.spec.ts
+```
+
+---
+
+<a id="pt-25-apendice-f"></a>
+## 25. Apêndice Técnico F: Checklist de Produção e Matriz de Verificação Responsiva
+
+| Item de Verificação | Comando / Artefato | Status Verificado |
+|---|---|---|
+| **Gate de Higiene e Arquitetura** | `bash scripts/check-hygiene.sh` | **PASS** (`<= 500` LOC, `0` arquivos separados, fronteiras de camada) |
+| **Compilação TypeScript Strict** | `npm run typecheck` | **PASS** (`0` erros) |
+| **Suíte Unitária e de Componentes** | `npm run test:coverage` | **PASS** (`14/14` suítes, `67/67` testes, `96.74%` statements) |
+| **Bundle de Produção** | `npm run build` | **PASS** (`368.33 kB` bruto, `92.66 kB` transferidos, `0` avisos) |
+| **UAT e WCAG em Container Hardened** | Playwright contra a imagem Alpine read-only | **PASS** (`10/10`, `0` violações WCAG 2.1 AA em Light e Dark) |
+| **Integração ao Vivo** | `scripts/verify-e2e.sh` + `e2e/live-stack.spec.ts` | Executada contra `postyard-backend --scale delivery-worker=3` + Mailpit antes da PR #4 |
+| **Scan de Vulnerabilidades da Imagem** | Trivy `CRITICAL,HIGH` | **PASS** (`0` achados na imagem Alpine 3.24) |
+
+### Verificação de Overflow Horizontal (Chromium, Night Mode, ledger populado)
+
+| Viewport | Overflow Horizontal | Observações |
+|---|:---:|---|
+| `1440 x 900` Desktop | **0 px** | Compositor e workers dividem a mesma linha |
+| `768 x 1024` Tablet | **0 px** | Grid de workspace em coluna única |
+| `390 x 844` Mobile | **0 px** | O ledger rola dentro de `.table-scroll`, a página não |
