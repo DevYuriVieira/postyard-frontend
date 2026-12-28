@@ -330,7 +330,6 @@ const MAX_BATCH_COUNT = 100;
         font-size: 0.79rem;
         font-weight: 500;
         cursor: pointer;
-        transition: background-color 120ms ease, border-color 120ms ease;
       }
       .btn-primary {
         border: 1px solid var(--py-ink-solid);

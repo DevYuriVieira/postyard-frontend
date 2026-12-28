@@ -31,6 +31,9 @@ Companion back-end repository: **[postyard-backend](https://github.com/DevYuriVi
   <img src="docs/screenshots/console-light.png" alt="Postyard Observability Console - Monochrome Light Mode" width="49%" />
   <img src="docs/screenshots/console-dark.png" alt="Postyard Observability Console - Monochrome Night Mode" width="49%" />
 </p>
+<p align="center">
+  <img src="docs/screenshots/console-mobile.png" alt="Postyard Observability Console - Mobile 390px (0px overflow)" width="260" />
+</p>
 
 ---
 
