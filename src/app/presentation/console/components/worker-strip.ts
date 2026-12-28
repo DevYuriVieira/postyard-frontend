@@ -92,6 +92,7 @@ const HEARTBEAT_CLOCK_TICK_MS = 3_000;
         display: flex;
         align-items: flex-start;
         justify-content: space-between;
+        flex-wrap: wrap;
         gap: 0.75rem;
         margin-bottom: 0.95rem;
       }

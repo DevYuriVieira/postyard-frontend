@@ -125,6 +125,11 @@ import { WorkerStripComponent } from './components/worker-strip';
         display: flex;
         flex-direction: column;
         gap: 1.25rem;
+        min-width: 0;
+      }
+
+      .console-layout > * {
+        min-width: 0;
       }
 
       .telemetry-strip {
@@ -195,7 +200,6 @@ import { WorkerStripComponent } from './components/worker-strip';
         font-size: 0.78rem;
         font-weight: 500;
         cursor: pointer;
-        transition: background-color 120ms ease, border-color 120ms ease;
       }
 
       .btn-refresh:hover:not(:disabled) {
@@ -289,7 +293,7 @@ import { WorkerStripComponent } from './components/worker-strip';
 
       @media (max-width: 1040px) {
         .workspace-grid {
-          grid-template-columns: 1fr;
+          grid-template-columns: minmax(0, 1fr);
         }
       }
     `,

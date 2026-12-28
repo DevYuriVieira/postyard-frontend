@@ -379,6 +379,8 @@ import { STATUS_TABS, StatusFilterTabsComponent } from './status-filter-tabs';
         display: flex;
         align-items: center;
         justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 0.6rem;
         padding: 0.78rem 1.25rem;
         background-color: var(--py-bg-canvas);
         border-top: 1px solid var(--py-border-subtle);

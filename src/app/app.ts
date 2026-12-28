@@ -143,6 +143,15 @@ const THEME_STORAGE_KEY = 'postyard:theme';
         border: 0;
       }
 
+      py-console-page,
+      py-queue-metrics,
+      py-compose-form,
+      py-worker-strip,
+      py-message-table {
+        display: block;
+        min-width: 0;
+      }
+
       .py-shell {
         min-height: 100vh;
         display: flex;
@@ -243,7 +252,6 @@ const THEME_STORAGE_KEY = 'postyard:theme';
         font-size: 0.74rem;
         font-weight: 500;
         cursor: pointer;
-        transition: background-color 120ms ease, border-color 120ms ease;
       }
 
       .py-theme-toggle:hover {
