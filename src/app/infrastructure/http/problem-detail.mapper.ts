@@ -10,6 +10,7 @@ interface RawProblemPayload {
   readonly correlationId?: unknown;
   readonly timestamp?: unknown;
   readonly currentStatus?: unknown;
+  readonly idempotencyKey?: unknown;
   readonly errors?: unknown;
 }
 
@@ -54,6 +55,7 @@ export function toProblemDetailError(error: unknown): ProblemDetailError {
     correlationId: readString(payload?.correlationId) ?? headerCorrelationId,
     timestamp: readString(payload?.timestamp) ?? new Date().toISOString(),
     currentStatus: readMessageStatus(payload?.currentStatus),
+    idempotencyKey: readString(payload?.idempotencyKey),
     errors: readFieldErrors(payload?.errors),
   };
 }

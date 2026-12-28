@@ -2,7 +2,9 @@ import { ChangeDetectionStrategy, Component, inject, input, output } from '@angu
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { BatchPayload, DispatchMessagePayload } from '@domain/models/message.model';
 
-const BATCH_DISPATCH_COUNT = 30;
+const DEFAULT_BATCH_COUNT = 30;
+const MIN_BATCH_COUNT = 1;
+const MAX_BATCH_COUNT = 100;
 
 @Component({
   selector: 'py-compose-form',
@@ -14,18 +16,40 @@ const BATCH_DISPATCH_COUNT = 30;
         <div>
           <h2 class="compose-title">Dispatch Email</h2>
           <p class="compose-subtitle">
-            ACID Outbox commit to PostgreSQL 17 -&gt; Redis Stream fan-out
+            ACID Outbox commit to PostgreSQL 17 &#8594; Redis Stream fan-out
           </p>
         </div>
-        <button
-          type="button"
-          class="btn-batch"
-          [disabled]="isSubmitting()"
-          (click)="onDispatchBatch()"
-        >
-          Dispatch 30-Email Batch
-        </button>
+
+        <div class="batch-group">
+          <label for="py-batch-count" class="sr-only">Batch size (1 to 100)</label>
+          <input
+            id="py-batch-count"
+            type="number"
+            class="batch-count-input"
+            [formControl]="form.controls.batchCount"
+            min="1"
+            max="100"
+            step="1"
+            title="Batch size (1..100 emails)"
+            [attr.aria-invalid]="showError('batchCount')"
+            [attr.aria-describedby]="showError('batchCount') ? 'py-batch-count-error' : null"
+          />
+          <button
+            type="button"
+            class="btn-batch"
+            [disabled]="isSubmitting()"
+            (click)="onDispatchBatch()"
+          >
+            Dispatch {{ displayBatchCount() }}-Email Batch
+          </button>
+        </div>
       </div>
+
+      @if (showError('batchCount')) {
+        <span id="py-batch-count-error" class="field-error batch-error">
+          Batch size must be an integer between 1 and 100.
+        </span>
+      }
 
       <form [formGroup]="form" (ngSubmit)="onDispatchSingle()" novalidate>
         <div class="field-row">
@@ -42,7 +66,7 @@ const BATCH_DISPATCH_COUNT = 30;
             />
             @if (showError('recipient')) {
               <span id="py-recipient-error" class="field-error">
-                Enter a valid email address (max 255 characters).
+                Enter a valid email address (max 245 characters).
               </span>
             }
           </div>
@@ -140,14 +164,17 @@ const BATCH_DISPATCH_COUNT = 30;
   styles: [
     `
       .compose-card {
-        padding: 1.2rem 1.25rem;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        padding: 1.15rem 1.25rem;
         border-radius: var(--py-radius-md);
         background-color: var(--py-bg-surface);
         border: 1px solid var(--py-border-subtle);
       }
       .compose-header {
         display: flex;
-        align-items: center;
+        align-items: flex-start;
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 0.75rem;
@@ -155,16 +182,40 @@ const BATCH_DISPATCH_COUNT = 30;
       }
       .compose-title {
         margin: 0;
-        font-size: 0.95rem;
-        font-weight: 700;
+        font-size: 0.92rem;
+        font-weight: 600;
+        letter-spacing: -0.01em;
         color: var(--py-text-primary);
       }
       .compose-subtitle {
-        margin: 0.2rem 0 0;
-        font-size: 0.78rem;
+        margin: 0.18rem 0 0;
+        font-size: 0.76rem;
         color: var(--py-text-secondary);
       }
+      .batch-group {
+        display: inline-flex;
+        align-items: stretch;
+        gap: 0;
+      }
+      .batch-count-input {
+        width: 3.6rem;
+        padding: 0.38rem 0.45rem;
+        border-radius: var(--py-radius-sm) 0 0 var(--py-radius-sm);
+        background-color: var(--py-bg-subtle);
+        border: 1px solid var(--py-border-strong);
+        border-right: none;
+        color: var(--py-text-primary);
+        font-family: var(--py-font-mono);
+        font-size: 0.78rem;
+        font-variant-numeric: tabular-nums;
+        text-align: center;
+      }
+      .batch-error {
+        display: block;
+        margin: -0.55rem 0 0.75rem;
+      }
       form {
+        flex: 1;
         display: flex;
         flex-direction: column;
         gap: 0.85rem;
@@ -177,12 +228,12 @@ const BATCH_DISPATCH_COUNT = 30;
       .field-group {
         display: flex;
         flex-direction: column;
-        gap: 0.35rem;
+        gap: 0.3rem;
       }
       .field-group label {
-        font-size: 0.76rem;
-        font-weight: 600;
-        color: var(--py-text-secondary);
+        font-size: 0.75rem;
+        font-weight: 500;
+        color: var(--py-text-primary);
       }
       .optional-tag {
         font-weight: 400;
@@ -192,19 +243,25 @@ const BATCH_DISPATCH_COUNT = 30;
       input[type='text'],
       textarea {
         width: 100%;
-        padding: 0.55rem 0.75rem;
+        padding: 0.5rem 0.7rem;
         border-radius: var(--py-radius-sm);
-        background-color: var(--py-bg-canvas);
+        background-color: var(--py-bg-surface);
         border: 1px solid var(--py-border-strong);
         color: var(--py-text-primary);
         font-family: var(--py-font-sans);
-        font-size: 0.84rem;
-        transition: border-color 140ms ease;
+        font-size: 0.83rem;
+        transition: border-color 120ms ease;
+      }
+      input[type='email']::placeholder,
+      input[type='text']::placeholder,
+      textarea::placeholder {
+        color: var(--py-text-muted);
       }
       input[type='email']:focus,
       input[type='text']:focus,
+      input[type='number']:focus,
       textarea:focus {
-        border-color: var(--py-accent);
+        border-color: var(--py-ink-solid);
       }
       textarea {
         resize: vertical;
@@ -212,34 +269,37 @@ const BATCH_DISPATCH_COUNT = 30;
       }
       .input-with-action {
         display: flex;
-        gap: 0.45rem;
+        gap: 0.4rem;
       }
       .btn-inline {
-        padding: 0 0.75rem;
+        padding: 0 0.68rem;
         border-radius: var(--py-radius-sm);
-        background-color: var(--py-bg-elevated);
+        background-color: var(--py-bg-surface);
         border: 1px solid var(--py-border-strong);
-        color: var(--py-text-secondary);
-        font-size: 0.76rem;
-        font-weight: 600;
+        color: var(--py-text-primary);
+        font-size: 0.74rem;
+        font-weight: 500;
         cursor: pointer;
         white-space: nowrap;
       }
       .btn-inline:hover {
-        color: var(--py-text-primary);
-        border-color: var(--py-accent);
+        background-color: var(--py-bg-subtle);
+        border-color: var(--py-ink-solid);
       }
       .field-error {
-        font-size: 0.74rem;
-        color: #fca5a5;
+        font-size: 0.73rem;
+        font-weight: 500;
+        color: var(--py-signal-err);
       }
       .form-footer {
+        margin-top: auto;
         display: flex;
         align-items: center;
         justify-content: space-between;
         flex-wrap: wrap;
-        gap: 0.9rem;
-        padding-top: 0.35rem;
+        gap: 0.85rem;
+        padding-top: 0.75rem;
+        border-top: 1px solid var(--py-border-subtle);
       }
       .toggle-control {
         display: inline-flex;
@@ -251,12 +311,12 @@ const BATCH_DISPATCH_COUNT = 30;
       }
       .toggle-control input {
         margin-top: 0.2rem;
-        accent-color: var(--py-status-retry);
+        accent-color: var(--py-ink-solid);
       }
       .toggle-control strong {
         display: block;
         color: var(--py-text-primary);
-        font-weight: 600;
+        font-weight: 500;
       }
       .toggle-control small {
         display: block;
@@ -265,33 +325,34 @@ const BATCH_DISPATCH_COUNT = 30;
       }
       .btn-primary,
       .btn-batch {
-        padding: 0.55rem 1rem;
+        padding: 0.46rem 0.9rem;
         border-radius: var(--py-radius-sm);
-        font-size: 0.82rem;
-        font-weight: 600;
+        font-size: 0.79rem;
+        font-weight: 500;
         cursor: pointer;
-        transition: opacity 140ms ease, background-color 140ms ease;
+        transition: background-color 120ms ease, border-color 120ms ease;
       }
       .btn-primary {
-        border: 1px solid var(--py-accent);
-        background-color: var(--py-accent-strong);
-        color: #ffffff;
+        border: 1px solid var(--py-ink-solid);
+        background-color: var(--py-ink-solid);
+        color: var(--py-ink-fg);
       }
       .btn-primary:hover:not(:disabled) {
-        background-color: var(--py-accent);
-        color: #0b1120;
+        background-color: var(--py-ink-hover);
       }
       .btn-batch {
-        border: 1px solid rgba(167, 139, 250, 0.45);
-        background-color: rgba(167, 139, 250, 0.14);
-        color: #c4b5fd;
+        border-radius: 0 var(--py-radius-sm) var(--py-radius-sm) 0;
+        border: 1px solid var(--py-border-strong);
+        background-color: var(--py-bg-surface);
+        color: var(--py-text-primary);
       }
       .btn-batch:hover:not(:disabled) {
-        background-color: rgba(167, 139, 250, 0.24);
+        background-color: var(--py-bg-subtle);
+        border-color: var(--py-ink-solid);
       }
       .btn-primary:disabled,
       .btn-batch:disabled {
-        opacity: 0.55;
+        opacity: 0.5;
         cursor: not-allowed;
       }
       @media (max-width: 720px) {
@@ -310,19 +371,30 @@ export class ComposeFormComponent {
   readonly dispatchBatch = output<BatchPayload>();
 
   readonly form = this.fb.group({
-    recipient: ['ops@postyard.dev', [Validators.required, Validators.email, Validators.maxLength(255)]],
+    recipient: ['ops@postyard.dev', [Validators.required, Validators.email, Validators.maxLength(245)]],
     subject: ['Postyard Delivery Verification', [Validators.required, Validators.maxLength(180)]],
     body: [
       'Asynchronous SMTP delivery dispatched via Transactional Outbox and Redis Streams.',
       [Validators.required, Validators.maxLength(10000)],
     ],
     idempotencyKey: ['', [Validators.maxLength(128)]],
+    batchCount: [
+      DEFAULT_BATCH_COUNT,
+      [Validators.required, Validators.min(MIN_BATCH_COUNT), Validators.max(MAX_BATCH_COUNT), Validators.pattern(/^\d+$/)],
+    ],
     simulateFailure: [false],
   });
 
-  showError(controlName: 'recipient' | 'subject' | 'body' | 'idempotencyKey'): boolean {
+  showError(controlName: 'recipient' | 'subject' | 'body' | 'idempotencyKey' | 'batchCount'): boolean {
     const control = this.form.controls[controlName];
     return control.invalid && (control.dirty || control.touched);
+  }
+
+  displayBatchCount(): number {
+    const raw = Number(this.form.controls.batchCount.value);
+    return Number.isInteger(raw) && raw >= MIN_BATCH_COUNT && raw <= MAX_BATCH_COUNT
+      ? raw
+      : DEFAULT_BATCH_COUNT;
   }
 
   generateIdempotencyKey(): void {
@@ -338,8 +410,16 @@ export class ComposeFormComponent {
   }
 
   onDispatchSingle(): void {
-    if (this.form.invalid) {
-      this.form.markAllAsTouched();
+    const singleInvalid =
+      this.form.controls.recipient.invalid ||
+      this.form.controls.subject.invalid ||
+      this.form.controls.body.invalid ||
+      this.form.controls.idempotencyKey.invalid;
+    if (singleInvalid) {
+      this.form.controls.recipient.markAsTouched();
+      this.form.controls.subject.markAsTouched();
+      this.form.controls.body.markAsTouched();
+      this.form.controls.idempotencyKey.markAsTouched();
       return;
     }
 
@@ -366,7 +446,7 @@ export class ComposeFormComponent {
       recipient: raw.recipient.trim(),
       subject: raw.subject.trim(),
       body: raw.body.trim(),
-      count: BATCH_DISPATCH_COUNT,
+      count: Number(raw.batchCount),
       simulateFailure: raw.simulateFailure,
     });
   }

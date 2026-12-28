@@ -94,6 +94,7 @@ export interface ProblemDetailError {
   readonly correlationId: string | null;
   readonly timestamp: string | null;
   readonly currentStatus: MessageStatus | null;
+  readonly idempotencyKey?: string | null;
   readonly errors: Readonly<Record<string, string>> | null;
 }
 
