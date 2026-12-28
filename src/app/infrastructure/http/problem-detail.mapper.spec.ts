@@ -59,9 +59,11 @@ describe('toProblemDetailError', () => {
         status: 409,
         detail: 'Cannot replay SENT message.',
         currentStatus: 'SENT',
+        idempotencyKey: 'idem-422',
       },
     });
     expect(toProblemDetailError(conflict).currentStatus).toBe('SENT');
+    expect(toProblemDetailError(conflict).idempotencyKey).toBe('idem-422');
 
     const invalidStatus = new HttpErrorResponse({
       status: 409,

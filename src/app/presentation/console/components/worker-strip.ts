@@ -21,7 +21,7 @@ const HEARTBEAT_CLOCK_TICK_MS = 3_000;
         <div>
           <h2 class="panel-title">Scaled Delivery Workers</h2>
           <p class="panel-subtitle">
-            Headless containers on <code>queue_net</code> polling <code>postyard:stream:jobs</code>
+            Replicas on <code>queue_net</code> polling <code>postyard:stream:jobs</code>
           </p>
         </div>
         <span class="worker-count-badge" [class.empty]="workers().length === 0">
@@ -29,16 +29,18 @@ const HEARTBEAT_CLOCK_TICK_MS = 3_000;
         </span>
       </div>
 
-      <div class="worker-grid">
+      <div class="worker-list">
         @for (worker of workers(); track worker.hostname) {
-          <article class="worker-card">
+          <article class="worker-row">
             <div class="worker-top">
-              <span
-                class="pulse-dot"
-                [class.stale]="isHeartbeatStale(worker.lastBeatAt)"
-                aria-hidden="true"
-              ></span>
-              <span class="worker-host" [title]="worker.hostname">{{ worker.hostname }}</span>
+              <div class="worker-identity">
+                <span
+                  class="pulse-dot"
+                  [class.stale]="isHeartbeatStale(worker.lastBeatAt)"
+                  aria-hidden="true"
+                ></span>
+                <span class="worker-host" [title]="worker.hostname">{{ worker.hostname }}</span>
+              </div>
               <span class="heartbeat-label" [class.stale]="isHeartbeatStale(worker.lastBeatAt)">
                 {{ isHeartbeatStale(worker.lastBeatAt) ? 'STALE' : 'HEALTHY' }}
               </span>
@@ -69,7 +71,7 @@ const HEARTBEAT_CLOCK_TICK_MS = 3_000;
           </article>
         } @empty {
           <div class="worker-empty">
-            No active worker heartbeats detected. Start workers with
+            No active worker heartbeats detected. Start replicas with
             <code>docker compose up --scale delivery-worker=3</code>.
           </div>
         }
@@ -79,7 +81,8 @@ const HEARTBEAT_CLOCK_TICK_MS = 3_000;
   styles: [
     `
       .worker-panel {
-        padding: 1.1rem 1.25rem;
+        height: 100%;
+        padding: 1.15rem 1.25rem;
         border-radius: var(--py-radius-md);
         background-color: var(--py-bg-surface);
         border: 1px solid var(--py-border-subtle);
@@ -87,105 +90,113 @@ const HEARTBEAT_CLOCK_TICK_MS = 3_000;
 
       .panel-header {
         display: flex;
-        align-items: center;
+        align-items: flex-start;
         justify-content: space-between;
-        gap: 1rem;
-        margin-bottom: 0.9rem;
+        gap: 0.75rem;
+        margin-bottom: 0.95rem;
       }
 
       .panel-title {
         margin: 0;
-        font-size: 0.95rem;
-        font-weight: 700;
+        font-size: 0.92rem;
+        font-weight: 600;
+        letter-spacing: -0.01em;
         color: var(--py-text-primary);
       }
 
       .panel-subtitle {
-        margin: 0.2rem 0 0;
-        font-size: 0.78rem;
+        margin: 0.18rem 0 0;
+        font-size: 0.76rem;
         color: var(--py-text-secondary);
       }
 
       .panel-subtitle code,
       .worker-empty code {
         font-family: var(--py-font-mono);
-        font-size: 0.74rem;
-        color: var(--py-accent);
+        font-size: 0.7rem;
+        color: var(--py-text-primary);
+        background-color: var(--py-bg-subtle);
+        padding: 0.08rem 0.28rem;
+        border-radius: 3px;
       }
 
       .worker-count-badge {
-        padding: 0.3rem 0.65rem;
-        border-radius: 999px;
-        background-color: rgba(34, 197, 94, 0.14);
-        border: 1px solid rgba(34, 197, 94, 0.35);
-        color: var(--py-status-sent);
+        padding: 0.22rem 0.55rem;
+        border-radius: var(--py-radius-sm);
+        background-color: var(--py-bg-subtle);
+        border: 1px solid var(--py-border-subtle);
+        color: var(--py-text-primary);
         font-family: var(--py-font-mono);
-        font-size: 0.74rem;
-        font-weight: 600;
+        font-size: 0.7rem;
+        font-weight: 500;
         white-space: nowrap;
       }
 
       .worker-count-badge.empty {
-        background-color: rgba(245, 158, 11, 0.12);
-        border-color: rgba(245, 158, 11, 0.35);
-        color: var(--py-status-retry);
+        color: var(--py-signal-warn);
       }
 
-      .worker-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-        gap: 0.75rem;
+      .worker-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.6rem;
       }
 
-      .worker-card {
-        padding: 0.85rem 0.95rem;
+      .worker-row {
+        padding: 0.75rem 0.9rem;
         border-radius: var(--py-radius-sm);
-        background-color: var(--py-bg-elevated);
-        border: 1px solid var(--py-border-strong);
+        background-color: var(--py-bg-canvas);
+        border: 1px solid var(--py-border-subtle);
       }
 
       .worker-top {
         display: flex;
         align-items: center;
-        gap: 0.5rem;
-        margin-bottom: 0.7rem;
+        justify-content: space-between;
+        gap: 0.6rem;
+        margin-bottom: 0.55rem;
+      }
+
+      .worker-identity {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+        min-width: 0;
       }
 
       .pulse-dot {
-        width: 0.55rem;
-        height: 0.55rem;
+        width: 0.42rem;
+        height: 0.42rem;
         border-radius: 50%;
-        background-color: var(--py-status-sent);
-        box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2);
+        background-color: var(--py-signal-ok);
         flex-shrink: 0;
       }
 
       .pulse-dot.stale {
-        background-color: var(--py-status-retry);
-        box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2);
+        background-color: var(--py-signal-warn);
       }
 
       .worker-host {
         font-family: var(--py-font-mono);
-        font-size: 0.8rem;
+        font-size: 0.77rem;
         font-weight: 600;
         color: var(--py-text-primary);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        flex: 1;
       }
 
       .heartbeat-label {
         font-family: var(--py-font-mono);
-        font-size: 0.65rem;
-        font-weight: 700;
-        letter-spacing: 0.05em;
-        color: var(--py-status-sent);
+        font-size: 0.64rem;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        color: var(--py-text-muted);
+        flex-shrink: 0;
       }
 
       .heartbeat-label.stale {
-        color: var(--py-status-retry);
+        color: var(--py-signal-warn);
       }
 
       .worker-stats {
@@ -193,34 +204,37 @@ const HEARTBEAT_CLOCK_TICK_MS = 3_000;
         grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 0.5rem;
         margin: 0;
+        padding-top: 0.5rem;
+        border-top: 1px solid var(--py-border-subtle);
       }
 
       .worker-stats dt {
-        font-size: 0.66rem;
+        font-size: 0.65rem;
         text-transform: uppercase;
-        letter-spacing: 0.05em;
+        letter-spacing: 0.04em;
         color: var(--py-text-muted);
       }
 
       .worker-stats dd {
-        margin: 0.15rem 0 0;
+        margin: 0.14rem 0 0;
         font-family: var(--py-font-mono);
-        font-size: 0.78rem;
+        font-size: 0.76rem;
+        font-variant-numeric: tabular-nums;
         color: var(--py-text-secondary);
       }
 
       .worker-stats dd.stat-strong {
         color: var(--py-text-primary);
-        font-weight: 700;
+        font-weight: 600;
       }
 
       .worker-empty {
-        grid-column: 1 / -1;
         padding: 0.9rem 1rem;
         border-radius: var(--py-radius-sm);
         border: 1px dashed var(--py-border-strong);
+        background-color: var(--py-bg-canvas);
         color: var(--py-text-secondary);
-        font-size: 0.82rem;
+        font-size: 0.8rem;
       }
     `,
   ],

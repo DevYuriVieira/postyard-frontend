@@ -56,6 +56,7 @@ import { STATUS_TABS, StatusFilterTabsComponent } from './status-filter-tabs';
               <tr [class.expanded-row]="isSelected(message.id)">
                 <td>
                   <span class="status-pill" [attr.data-status]="message.status">
+                    <span class="status-dot" aria-hidden="true"></span>
                     {{ message.status }}
                   </span>
                 </td>
@@ -135,7 +136,7 @@ import { STATUS_TABS, StatusFilterTabsComponent } from './status-filter-tabs';
                   {{
                     isLoading()
                       ? 'Loading messages...'
-                      : 'No messages match the current filter. Dispatch a single email or 30-email batch above.'
+                      : 'No messages match the current filter. Dispatch a single email or batch above.'
                   }}
                 </td>
               </tr>
@@ -186,18 +187,19 @@ import { STATUS_TABS, StatusFilterTabsComponent } from './status-filter-tabs';
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 0.9rem;
-        padding: 1.1rem 1.25rem;
+        padding: 1rem 1.25rem;
         border-bottom: 1px solid var(--py-border-subtle);
       }
       .table-title {
         margin: 0;
-        font-size: 0.95rem;
-        font-weight: 700;
+        font-size: 0.92rem;
+        font-weight: 600;
+        letter-spacing: -0.01em;
         color: var(--py-text-primary);
       }
       .table-subtitle {
-        margin: 0.2rem 0 0;
-        font-size: 0.78rem;
+        margin: 0.18rem 0 0;
+        font-size: 0.76rem;
         color: var(--py-text-secondary);
       }
       .table-scroll {
@@ -209,58 +211,59 @@ import { STATUS_TABS, StatusFilterTabsComponent } from './status-filter-tabs';
         font-size: 0.82rem;
       }
       th {
-        padding: 0.7rem 1rem;
+        padding: 0.62rem 1rem;
         text-align: left;
         font-size: 0.68rem;
-        font-weight: 700;
+        font-weight: 600;
         text-transform: uppercase;
-        letter-spacing: 0.06em;
+        letter-spacing: 0.04em;
         color: var(--py-text-muted);
-        background-color: rgba(15, 23, 42, 0.6);
+        background-color: var(--py-bg-canvas);
         border-bottom: 1px solid var(--py-border-subtle);
       }
       td {
-        padding: 0.75rem 1rem;
+        padding: 0.72rem 1rem;
         border-bottom: 1px solid var(--py-border-subtle);
         vertical-align: middle;
       }
+      tbody tr:not(.audit-drawer-row):hover td {
+        background-color: var(--py-bg-canvas);
+      }
       .expanded-row td {
-        background-color: rgba(30, 41, 59, 0.45);
+        background-color: var(--py-bg-canvas);
         border-bottom: none;
       }
       .status-pill {
-        display: inline-block;
-        padding: 0.22rem 0.55rem;
-        border-radius: 999px;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.42rem;
         font-family: var(--py-font-mono);
-        font-size: 0.68rem;
-        font-weight: 700;
-        border: 1px solid var(--py-border-strong);
+        font-size: 0.7rem;
+        font-weight: 600;
+        color: var(--py-text-primary);
+        white-space: nowrap;
       }
-      .status-pill[data-status='QUEUED'] {
-        color: var(--py-status-queued);
-        background-color: rgba(56, 189, 248, 0.12);
-        border-color: rgba(56, 189, 248, 0.35);
+      .status-dot {
+        width: 0.42rem;
+        height: 0.42rem;
+        border-radius: 50%;
+        background-color: var(--py-text-muted);
+        flex-shrink: 0;
       }
-      .status-pill[data-status='PROCESSING'] {
-        color: var(--py-status-processing);
-        background-color: rgba(167, 139, 250, 0.14);
-        border-color: rgba(167, 139, 250, 0.4);
+      .status-pill[data-status='PROCESSING'] .status-dot {
+        background-color: var(--py-ink-solid);
       }
-      .status-pill[data-status='RETRY_SCHEDULED'] {
-        color: var(--py-status-retry);
-        background-color: rgba(245, 158, 11, 0.14);
-        border-color: rgba(245, 158, 11, 0.4);
+      .status-pill[data-status='RETRY_SCHEDULED'] .status-dot {
+        background-color: var(--py-signal-warn);
       }
-      .status-pill[data-status='SENT'] {
-        color: var(--py-status-sent);
-        background-color: rgba(34, 197, 94, 0.14);
-        border-color: rgba(34, 197, 94, 0.4);
+      .status-pill[data-status='SENT'] .status-dot {
+        background-color: var(--py-signal-ok);
       }
       .status-pill[data-status='DEAD_LETTER'] {
-        color: #fca5a5;
-        background-color: rgba(239, 68, 68, 0.16);
-        border-color: rgba(239, 68, 68, 0.45);
+        color: var(--py-signal-err);
+      }
+      .status-pill[data-status='DEAD_LETTER'] .status-dot {
+        background-color: var(--py-signal-err);
       }
       .recipient-line {
         display: flex;
@@ -268,20 +271,21 @@ import { STATUS_TABS, StatusFilterTabsComponent } from './status-filter-tabs';
         gap: 0.45rem;
       }
       .recipient {
-        font-weight: 600;
+        font-weight: 500;
         color: var(--py-text-primary);
       }
       .sim-badge {
-        padding: 0.1rem 0.35rem;
-        border-radius: 4px;
-        background-color: rgba(245, 158, 11, 0.16);
-        color: var(--py-status-retry);
+        padding: 0.06rem 0.34rem;
+        border-radius: 3px;
+        background-color: var(--py-bg-subtle);
+        border: 1px solid var(--py-border-strong);
+        color: var(--py-text-secondary);
         font-family: var(--py-font-mono);
-        font-size: 0.62rem;
-        font-weight: 700;
+        font-size: 0.61rem;
+        font-weight: 600;
       }
       .subject {
-        margin-top: 0.18rem;
+        margin-top: 0.14rem;
         font-size: 0.76rem;
         color: var(--py-text-secondary);
       }
@@ -291,29 +295,32 @@ import { STATUS_TABS, StatusFilterTabsComponent } from './status-filter-tabs';
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        padding: 0.2rem 0.45rem;
+        padding: 0.18rem 0.45rem;
         border-radius: 4px;
-        background-color: var(--py-bg-elevated);
-        border: 1px solid var(--py-border-strong);
-        color: var(--py-accent);
+        background-color: var(--py-bg-subtle);
+        border: 1px solid var(--py-border-subtle);
+        color: var(--py-text-primary);
         font-family: var(--py-font-mono);
-        font-size: 0.72rem;
+        font-size: 0.71rem;
         cursor: pointer;
       }
       .trace-badge:hover {
-        border-color: var(--py-accent);
+        border-color: var(--py-ink-solid);
+        background-color: var(--py-bg-hover);
       }
       .mono-cell {
         font-family: var(--py-font-mono);
-        font-size: 0.75rem;
+        font-size: 0.74rem;
+        font-variant-numeric: tabular-nums;
         color: var(--py-text-secondary);
       }
       .worker-id {
         color: var(--py-text-primary);
+        font-weight: 500;
       }
       .attempts-meta {
-        margin-top: 0.15rem;
-        font-size: 0.7rem;
+        margin-top: 0.12rem;
+        font-size: 0.69rem;
         color: var(--py-text-muted);
       }
       .col-actions {
@@ -322,30 +329,36 @@ import { STATUS_TABS, StatusFilterTabsComponent } from './status-filter-tabs';
       }
       .action-group {
         display: inline-flex;
-        gap: 0.45rem;
+        gap: 0.4rem;
       }
       .btn-audit,
       .btn-replay,
       .btn-pager {
-        padding: 0.32rem 0.65rem;
+        padding: 0.3rem 0.62rem;
         border-radius: var(--py-radius-sm);
-        font-size: 0.74rem;
-        font-weight: 600;
+        font-size: 0.73rem;
+        font-weight: 500;
         cursor: pointer;
       }
       .btn-audit,
       .btn-pager {
-        background-color: var(--py-bg-elevated);
+        background-color: var(--py-bg-surface);
         border: 1px solid var(--py-border-strong);
         color: var(--py-text-primary);
       }
+      .btn-audit:hover,
+      .btn-pager:hover:not(:disabled) {
+        background-color: var(--py-bg-subtle);
+        border-color: var(--py-ink-solid);
+      }
       .btn-replay {
-        background-color: rgba(239, 68, 68, 0.16);
-        border: 1px solid rgba(239, 68, 68, 0.45);
-        color: #fca5a5;
+        background-color: var(--py-bg-surface);
+        border: 1px solid var(--py-border-strong);
+        color: var(--py-signal-err);
       }
       .btn-replay:hover:not(:disabled) {
-        background-color: rgba(239, 68, 68, 0.28);
+        background-color: var(--py-bg-subtle);
+        border-color: var(--py-signal-err);
       }
       .btn-replay:disabled,
       .btn-pager:disabled {
@@ -354,7 +367,7 @@ import { STATUS_TABS, StatusFilterTabsComponent } from './status-filter-tabs';
       }
       .audit-drawer-row td {
         padding: 0 1rem 1rem;
-        background-color: rgba(30, 41, 59, 0.45);
+        background-color: var(--py-bg-canvas);
       }
       .empty-cell {
         padding: 2rem 1rem;
@@ -366,12 +379,14 @@ import { STATUS_TABS, StatusFilterTabsComponent } from './status-filter-tabs';
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 0.85rem 1.25rem;
+        padding: 0.78rem 1.25rem;
+        background-color: var(--py-bg-canvas);
         border-top: 1px solid var(--py-border-subtle);
       }
       .page-summary {
         font-family: var(--py-font-mono);
-        font-size: 0.74rem;
+        font-size: 0.73rem;
+        font-variant-numeric: tabular-nums;
         color: var(--py-text-secondary);
       }
       .pager-buttons {

@@ -24,7 +24,8 @@ import { WorkerStripComponent } from './components/worker-strip';
             <span>SSE Stream: {{ store.connectionState() }}</span>
             @if (store.lastHeartbeatAt(); as beat) {
               <span class="beat-time">
-                · last beat <time [attr.datetime]="beat" [title]="beat">{{ formatTime(beat) }}</time>
+                · last beat
+                <time [attr.datetime]="beat" [title]="beat">{{ formatTime(beat) }}</time>
               </span>
             }
           </div>
@@ -90,13 +91,14 @@ import { WorkerStripComponent } from './components/worker-strip';
 
       <py-queue-metrics [metrics]="store.metrics()" />
 
-      <py-worker-strip [workers]="store.workers()" />
-
-      <py-compose-form
-        [isSubmitting]="store.isSubmitting()"
-        (dispatchSingle)="store.dispatchMessage($event)"
-        (dispatchBatch)="store.dispatchBatch($event)"
-      />
+      <div class="workspace-grid">
+        <py-compose-form
+          [isSubmitting]="store.isSubmitting()"
+          (dispatchSingle)="store.dispatchMessage($event)"
+          (dispatchBatch)="store.dispatchBatch($event)"
+        />
+        <py-worker-strip [workers]="store.workers()" />
+      </div>
 
       <py-message-table
         [messages]="store.filteredMessages()"
@@ -122,7 +124,7 @@ import { WorkerStripComponent } from './components/worker-strip';
       .console-layout {
         display: flex;
         flex-direction: column;
-        gap: 1.15rem;
+        gap: 1.25rem;
       }
 
       .telemetry-strip {
@@ -140,77 +142,77 @@ import { WorkerStripComponent } from './components/worker-strip';
         gap: 0.55rem;
       }
 
-      .degraded-badge {
-        padding: 0.3rem 0.65rem;
-        border-radius: 999px;
-        background-color: rgba(245, 158, 11, 0.14);
-        border: 1px solid rgba(245, 158, 11, 0.45);
-        color: var(--py-status-retry);
-        font-family: var(--py-font-mono);
-        font-size: 0.72rem;
-        font-weight: 600;
-      }
-
       .stream-indicator {
         display: inline-flex;
         align-items: center;
-        gap: 0.5rem;
-        padding: 0.35rem 0.75rem;
-        border-radius: 999px;
+        gap: 0.48rem;
+        padding: 0.3rem 0.68rem;
+        border-radius: var(--py-radius-sm);
         background-color: var(--py-bg-surface);
-        border: 1px solid var(--py-border-strong);
+        border: 1px solid var(--py-border-subtle);
         font-family: var(--py-font-mono);
-        font-size: 0.74rem;
-        color: var(--py-text-secondary);
+        font-size: 0.72rem;
+        color: var(--py-text-primary);
       }
 
       .stream-dot {
-        width: 0.5rem;
-        height: 0.5rem;
+        width: 0.42rem;
+        height: 0.42rem;
         border-radius: 50%;
         background-color: var(--py-text-muted);
       }
 
-      .stream-indicator[data-state='CONNECTED'] {
-        border-color: rgba(34, 197, 94, 0.4);
-        color: var(--py-status-sent);
-      }
-
       .stream-indicator[data-state='CONNECTED'] .stream-dot {
-        background-color: var(--py-status-sent);
-      }
-
-      .stream-indicator[data-state='RECONNECTING'] {
-        border-color: rgba(245, 158, 11, 0.45);
-        color: var(--py-status-retry);
+        background-color: var(--py-signal-ok);
       }
 
       .stream-indicator[data-state='RECONNECTING'] .stream-dot {
-        background-color: var(--py-status-retry);
+        background-color: var(--py-signal-warn);
       }
 
       .beat-time {
         color: var(--py-text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .degraded-badge {
+        padding: 0.28rem 0.62rem;
+        border-radius: var(--py-radius-sm);
+        background-color: var(--py-bg-surface);
+        border: 1px solid var(--py-border-strong);
+        color: var(--py-signal-warn);
+        font-family: var(--py-font-mono);
+        font-size: 0.71rem;
+        font-weight: 600;
       }
 
       .btn-refresh {
-        padding: 0.4rem 0.85rem;
+        padding: 0.38rem 0.8rem;
         border-radius: var(--py-radius-sm);
-        background-color: var(--py-bg-elevated);
+        background-color: var(--py-bg-surface);
         border: 1px solid var(--py-border-strong);
         color: var(--py-text-primary);
         font-size: 0.78rem;
-        font-weight: 600;
+        font-weight: 500;
         cursor: pointer;
+        transition: background-color 120ms ease, border-color 120ms ease;
       }
 
       .btn-refresh:hover:not(:disabled) {
-        border-color: var(--py-accent);
+        background-color: var(--py-bg-subtle);
+        border-color: var(--py-ink-solid);
       }
 
       .btn-refresh:disabled {
-        opacity: 0.55;
+        opacity: 0.5;
         cursor: not-allowed;
+      }
+
+      .workspace-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+        gap: 1.25rem;
+        align-items: stretch;
       }
 
       .feedback-banner {
@@ -218,37 +220,32 @@ import { WorkerStripComponent } from './components/worker-strip';
         align-items: flex-start;
         justify-content: space-between;
         gap: 1rem;
-        padding: 0.85rem 1rem;
+        padding: 0.8rem 1rem;
         border-radius: var(--py-radius-md);
-        border: 1px solid var(--py-border-strong);
+        border: 1px solid var(--py-border-subtle);
+        border-left: 2px solid var(--py-ink-solid);
         background-color: var(--py-bg-surface);
         font-size: 0.82rem;
+        color: var(--py-text-primary);
       }
 
       .feedback-banner[data-kind='success'] {
-        border-color: rgba(34, 197, 94, 0.45);
-        background-color: rgba(34, 197, 94, 0.1);
-      }
-
-      .feedback-banner[data-kind='info'] {
-        border-color: rgba(56, 189, 248, 0.45);
-        background-color: rgba(56, 189, 248, 0.1);
+        border-left-color: var(--py-signal-ok);
       }
 
       .feedback-banner[data-kind='error'] {
-        border-color: rgba(239, 68, 68, 0.5);
-        background-color: rgba(239, 68, 68, 0.12);
+        border-left-color: var(--py-signal-err);
       }
 
       .feedback-content {
         display: flex;
         flex-direction: column;
-        gap: 0.35rem;
+        gap: 0.28rem;
       }
 
       .problem-title {
         margin-right: 0.35rem;
-        color: #fca5a5;
+        color: var(--py-signal-err);
       }
 
       .feedback-trace {
@@ -260,25 +257,40 @@ import { WorkerStripComponent } from './components/worker-strip';
       .feedback-trace code,
       .problem-fields code {
         font-family: var(--py-font-mono);
-        color: var(--py-accent);
+        color: var(--py-text-primary);
+        background-color: var(--py-bg-subtle);
+        padding: 0.08rem 0.3rem;
+        border-radius: 3px;
       }
 
       .problem-fields {
         margin: 0.2rem 0 0;
-        padding-left: 1.1rem;
+        padding-left: 1.15rem;
         font-size: 0.76rem;
-        color: #fca5a5;
+        color: var(--py-signal-err);
       }
 
       .btn-dismiss {
         padding: 0.25rem 0.6rem;
         border-radius: var(--py-radius-sm);
-        background-color: transparent;
+        background-color: var(--py-bg-surface);
         border: 1px solid var(--py-border-strong);
         color: var(--py-text-secondary);
         font-size: 0.72rem;
+        font-weight: 500;
         cursor: pointer;
         flex-shrink: 0;
+      }
+
+      .btn-dismiss:hover {
+        color: var(--py-text-primary);
+        border-color: var(--py-ink-solid);
+      }
+
+      @media (max-width: 1040px) {
+        .workspace-grid {
+          grid-template-columns: 1fr;
+        }
       }
     `,
   ],

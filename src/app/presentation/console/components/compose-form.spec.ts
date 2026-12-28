@@ -20,6 +20,7 @@ describe('ComposeFormComponent', () => {
       subject: '  Outbox Smoke Test  ',
       body: '  Testing SMTP pipeline  ',
       idempotencyKey: '  idem-test-01  ',
+      batchCount: 30,
       simulateFailure: true,
     });
     fixture.detectChanges();
@@ -130,24 +131,33 @@ describe('ComposeFormComponent', () => {
     );
   });
 
-  it('emits a 30-email batch payload when valid and blocks batch dispatch when form is invalid', () => {
+  it('emits configurable 1..100 batch payload and blocks invalid batch size without blocking single dispatch', () => {
     const fixture = TestBed.createComponent(ComposeFormComponent);
     const component = fixture.componentInstance;
     const batches: BatchPayload[] = [];
+    const singles: DispatchMessagePayload[] = [];
     component.dispatchBatch.subscribe((payload) => batches.push(payload));
+    component.dispatchSingle.subscribe((payload) => singles.push(payload));
 
+    component.form.controls.batchCount.setValue(45);
     fixture.detectChanges();
     const batchButton = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
       '.btn-batch',
     );
+    expect(batchButton?.textContent?.trim()).toBe('Dispatch 45-Email Batch');
     batchButton?.click();
     expect(batches).toHaveLength(1);
-    expect(batches[0].count).toBe(30);
+    expect(batches[0].count).toBe(45);
 
-    component.form.controls.subject.setValue('');
+    component.form.controls.batchCount.setValue(101);
     component.onDispatchBatch();
+    fixture.detectChanges();
     expect(batches).toHaveLength(1);
-    expect(component.showError('subject')).toBe(true);
+    expect(component.showError('batchCount')).toBe(true);
+    expect(component.displayBatchCount()).toBe(30);
+
+    component.onDispatchSingle();
+    expect(singles).toHaveLength(1);
   });
 
   it('disables submit and batch controls while isSubmitting is true', () => {

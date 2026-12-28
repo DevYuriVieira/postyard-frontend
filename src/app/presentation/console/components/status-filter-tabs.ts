@@ -50,25 +50,33 @@ export const STATUS_TABS: readonly StatusTab[] = [
   styles: [
     `
       .filter-tabs {
-        display: flex;
+        display: inline-flex;
         flex-wrap: wrap;
-        gap: 0.35rem;
+        gap: 0.2rem;
+        padding: 0.2rem;
+        border-radius: var(--py-radius-sm);
+        background-color: var(--py-bg-subtle);
+        border: 1px solid var(--py-border-subtle);
       }
       .filter-tab {
-        padding: 0.35rem 0.65rem;
-        border-radius: var(--py-radius-sm);
-        background-color: var(--py-bg-canvas);
-        border: 1px solid var(--py-border-subtle);
+        padding: 0.28rem 0.6rem;
+        border-radius: 4px;
+        background-color: transparent;
+        border: 1px solid transparent;
         color: var(--py-text-secondary);
         font-family: var(--py-font-mono);
-        font-size: 0.7rem;
-        font-weight: 600;
+        font-size: 0.68rem;
+        font-weight: 500;
         cursor: pointer;
       }
+      .filter-tab:hover:not(.active) {
+        color: var(--py-text-primary);
+      }
       .filter-tab.active {
-        background-color: rgba(56, 189, 248, 0.16);
-        border-color: var(--py-accent);
-        color: var(--py-accent);
+        background-color: var(--py-bg-surface);
+        border-color: var(--py-border-subtle);
+        color: var(--py-text-primary);
+        font-weight: 600;
       }
     `,
   ],
