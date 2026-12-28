@@ -8,10 +8,10 @@ import { formatClockTime } from '@domain/utils/time-format';
   template: `
     <div class="audit-drawer">
       <div class="audit-meta">
-        <span><strong>Message ID:</strong> {{ message().id }}</span>
-        <span><strong>Correlation ID:</strong> {{ message().correlationId }}</span>
+        <span><strong>Message ID</strong> {{ message().id }}</span>
+        <span><strong>Correlation ID</strong> {{ message().correlationId }}</span>
         @if (message().idempotencyKey; as key) {
-          <span><strong>Idempotency-Key:</strong> {{ key }}</span>
+          <span><strong>Idempotency-Key</strong> {{ key }}</span>
         }
       </div>
 
@@ -55,71 +55,79 @@ import { formatClockTime } from '@domain/utils/time-format';
   styles: [
     `
       .audit-drawer {
-        padding: 0.85rem 1rem;
+        padding: 0.9rem 1rem;
         border-radius: var(--py-radius-sm);
-        background-color: var(--py-bg-canvas);
-        border: 1px solid var(--py-border-strong);
+        background-color: var(--py-bg-surface);
+        border: 1px solid var(--py-border-subtle);
+        border-left: 2px solid var(--py-ink-solid);
       }
 
       .audit-meta {
         display: flex;
         flex-wrap: wrap;
-        gap: 1rem;
+        gap: 1.1rem;
         font-family: var(--py-font-mono);
-        font-size: 0.72rem;
-        color: var(--py-text-secondary);
+        font-size: 0.71rem;
+        color: var(--py-text-primary);
         margin-bottom: 0.65rem;
       }
 
       .audit-meta strong {
         color: var(--py-text-muted);
+        font-weight: 500;
+        margin-right: 0.25rem;
       }
 
       .audit-error {
         margin-bottom: 0.65rem;
-        padding: 0.45rem 0.65rem;
+        padding: 0.42rem 0.65rem;
         border-radius: 4px;
-        background-color: rgba(239, 68, 68, 0.12);
-        color: #fca5a5;
+        background-color: var(--py-bg-canvas);
+        border: 1px solid var(--py-border-subtle);
+        border-left: 2px solid var(--py-signal-err);
+        color: var(--py-signal-err);
         font-family: var(--py-font-mono);
-        font-size: 0.74rem;
+        font-size: 0.72rem;
       }
 
       .attempts-list {
         display: flex;
         flex-direction: column;
-        gap: 0.4rem;
+        gap: 0.35rem;
       }
 
       .attempt-item {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 0.65rem;
-        padding: 0.45rem 0.65rem;
+        gap: 0.7rem;
+        padding: 0.44rem 0.65rem;
         border-radius: 4px;
-        background-color: var(--py-bg-surface);
+        background-color: var(--py-bg-canvas);
+        border: 1px solid var(--py-border-subtle);
         font-family: var(--py-font-mono);
         font-size: 0.72rem;
+        font-variant-numeric: tabular-nums;
       }
 
       .attempt-num {
-        font-weight: 700;
+        font-weight: 600;
         color: var(--py-text-primary);
       }
 
       .attempt-outcome[data-outcome='SENT'] {
-        color: var(--py-status-sent);
-        font-weight: 700;
+        color: var(--py-signal-ok);
+        font-weight: 600;
       }
 
       .attempt-outcome[data-outcome='FAILED'] {
-        color: #fca5a5;
-        font-weight: 700;
+        color: var(--py-signal-err);
+        font-weight: 600;
       }
 
       .attempt-worker {
-        color: var(--py-accent);
+        color: var(--py-text-primary);
+        font-weight: 500;
       }
 
       .attempt-duration,
@@ -129,14 +137,14 @@ import { formatClockTime } from '@domain/utils/time-format';
       }
 
       .attempt-err {
-        color: #fca5a5;
+        color: var(--py-text-secondary);
         width: 100%;
       }
 
       .audit-empty {
         margin: 0;
         color: var(--py-text-muted);
-        font-size: 0.8rem;
+        font-size: 0.79rem;
       }
     `,
   ],

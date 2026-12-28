@@ -138,11 +138,18 @@ test.describe('Non-Functional: WCAG 2.1 AA Accessibility & Edge Security', () =>
     await page.getByRole('button', { name: 'Dispatch Single Email' }).click();
     await expect(page.getByRole('alert')).toBeVisible();
 
-    const results = await new AxeBuilder({ page })
+    const lightResults = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
       .analyze();
+    expect(lightResults.violations).toEqual([]);
 
-    expect(results.violations).toEqual([]);
+    await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+    const darkResults = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze();
+    expect(darkResults.violations).toEqual([]);
   });
 
   test('supports keyboard-only Tab navigation across primary console controls', async ({ page }) => {

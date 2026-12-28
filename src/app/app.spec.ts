@@ -4,6 +4,8 @@ import { App } from './app';
 
 describe('App', () => {
   beforeEach(async () => {
+    localStorage.clear();
+    document.documentElement.removeAttribute('data-theme');
     await TestBed.configureTestingModule({
       imports: [App],
       providers: [provideRouter([])],
@@ -22,5 +24,30 @@ describe('App', () => {
 
     expect(element.querySelector('h1')?.textContent?.trim()).toBe('Postyard');
     expect(element.textContent).toContain('Dispatch & Worker Observability Console');
+  });
+
+  it('toggles between light and dark themes, updates document attribute, and persists preference', () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    const toggle = element.querySelector<HTMLButtonElement>('.py-theme-toggle');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+
+    toggle?.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.theme()).toBe('dark');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(toggle?.getAttribute('aria-pressed')).toBe('true');
+    expect(localStorage.getItem('postyard:theme')).toBe('dark');
+
+    const restored = TestBed.createComponent(App);
+    expect(restored.componentInstance.theme()).toBe('dark');
+
+    toggle?.click();
+    fixture.detectChanges();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(localStorage.getItem('postyard:theme')).toBe('light');
   });
 });
